@@ -121,3 +121,20 @@ test("statement title skips county and state headings", () => {
   assert.equal(R.productInfo("...Maine...\n\n...York County...\n").headline, "Public Information Statement");
   assert.equal(R.productInfo("...Ohio...\n...SNOW REPORTS...\n").headline, "SNOW REPORTS");
 });
+
+test("headlines are put in title case", () => {
+  for (const [from, to] of [
+    ["24 HOUR SNOWFALL REPORTS", "24-hour Snowfall Reports"],
+    ["24-HOUR SNOWFALL REPORTS", "24-hour Snowfall Reports"],
+    ["SNOWFALL REPORTS FOR THE LAST 48 HOURS", "Snowfall Reports for the Last 48 Hours"],
+    ["FINAL SNOWFALL REPORTS JANUARY 25-27, 2026", "Final Snowfall Reports January 25-27, 2026"],
+    ["SNOWFALL REPORTS AS OF 915 PM ON 01/25/2026", "Snowfall Reports as of 915 PM on 01/25/2026"],
+    ["Snowfall reports through 5:00PM", "Snowfall Reports Through 5:00PM"],
+    ["Today in metro Denver weather history", "Today in Metro Denver Weather History"],
+    ["MINIMUM WIND CHILL REPORTS FROM COCORAHS AND NWS", "Minimum Wind Chill Reports From CoCoRaHS and NWS"],
+  ]) assert.equal(R.titleCase(from), to);
+});
+
+test("a row of dots is not a title", () => {
+  assert.equal(R.productInfo("........\n....COOPERATIVE OBSERVATIONS....\n").headline, "COOPERATIVE OBSERVATIONS");
+});

@@ -8,7 +8,7 @@ Live site (after the first deployment): https://aaronperry-dev.github.io/nws-wfo
 
 Unofficial. Not an NWS product.
 
-## Using it
+## Using It
 
 1. Choose the office and the storm start date. The end date is optional (14 days at most).
 2. Choose PNS, LSR or both. "Through noon the next day" picks up the morning observations
@@ -21,7 +21,26 @@ a CSV. The address bar holds the search, so it can be bookmarked or shared.
 
 Example: `?office=GYX&start=2026-02-22&end=2026-02-23&source=both`
 
-## What the numbers mean
+## Analysis Options
+
+All are off by default.
+
+- **Complete reports only** leaves out locations last observed before **Snow ended**. They stay on
+  the map as hollow dots. The starting time is only a guess (it keeps the latest 60% of
+  locations), so set it to when the snow actually stopped.
+- **Method:** two-pass Barnes (Local, Standard or Broad smoothing) or ordinary kriging, whose
+  smoothing is fitted to the storm's reports. With kriging, hovering also shows one standard
+  deviation of the estimate.
+- **Terrain adjustment** fits inches per 100 m of elevation, together with a broad horizontal
+  trend, and adds that effect back using terrain data. The page shows the fitted number and warns
+  when it cannot be told apart from zero. Nothing is extrapolated above the highest report.
+- **Fine detail** uses a grid of about 0.8 km (coarser for very large forecast areas) with terrain
+  adjustment. It adds terrain shape, not new observations.
+- **Average miss** predicts each report observed after Snow ended from all the others, so settings
+  can be compared storm by storm. Lower is better. It says nothing about places far from any
+  report, such as high summits.
+
+## What the Numbers Mean
 
 - Dates are local to the chosen office.
 - Each location shows its **largest** reported value in the window. Values are never added
@@ -31,7 +50,7 @@ Example: `?office=GYX&start=2026-02-22&end=2026-02-23&source=both`
   value. Click its dot to leave it out of the shading.
 - A reissued report for the same observation time replaces the earlier one.
 - A PNS and an LSR for the same observation are counted once.
-- Shading is a two-pass Barnes analysis. It does not account for terrain.
+- Shading is interpolated between reports. Terrain is ignored unless Terrain adjustment is on.
 
 ## Limits
 
@@ -43,7 +62,7 @@ Example: `?office=GYX&start=2026-02-22&end=2026-02-23&source=both`
   statement.
 - PNS products issued up to three days after the window are searched.
 
-## Data sources
+## Data Sources
 
 Reports are requested by your browser from the
 [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu/) archive. No key or server is needed.
@@ -55,7 +74,11 @@ Map backgrounds: NWS county warning area boundaries, US Census Bureau state and 
 Natural Earth countries, and city names from [GeoNames](https://www.geonames.org/)
 (CC BY 4.0).
 
-## Run it locally
+Elevation (only when Terrain adjustment is on) comes from the public
+[Terrain Tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) on AWS:
+`https://elevation-tiles-prod.s3.amazonaws.com/terrarium/{z}/{x}/{y}.png`.
+
+## Run It Locally
 
 Opening `index.html` directly will not work; serve the folder:
 
@@ -63,7 +86,7 @@ Opening `index.html` directly will not work; serve the folder:
 python3 -m http.server 8000     # then open http://localhost:8000
 ```
 
-## Build and deploy
+## Build and Deploy
 
 GitHub Actions does both (`.github/workflows/deploy.yml`). Set this once: repository
 **Settings → Pages → Build and deployment → Source: GitHub Actions**.
@@ -86,14 +109,16 @@ node --test        # Node 20.3 or newer; no packages to install
 | `index.html`, `styles.css`, `js/app.js` | the dashboard |
 | `js/reports.js` | PNS and LSR parsing, time windows, combining |
 | `js/archive.js` | archive requests |
-| `js/grid.js` | color scales and gridding |
+| `js/grid.js` | color scales and Barnes gridding |
+| `js/analysis.js` | kriging, terrain adjustment and the accuracy score |
+| `js/terrain.js` | elevation tiles |
 | `js/map.js` | canvas map |
 | `data/` | office list and map backgrounds |
 | `tools/build_mapdata.py` | rebuilds `data/` |
 | `tests/` | tests and small sample statements |
 | `.github/workflows/deploy.yml` | tests, builds and deploys the site |
 
-### Rebuilding the map backgrounds
+### Rebuilding the Map Backgrounds
 
 Only needed when NWS boundaries change. `pip install pyshp`, then put these in one folder and run
 `python3 tools/build_mapdata.py THAT_FOLDER`:

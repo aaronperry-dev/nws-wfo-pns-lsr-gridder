@@ -23,7 +23,7 @@ export function legend(ramp) {
  * Two-pass Barnes analysis. stations: [{x, y, v}] in km. Returns row-major values,
  * NaN where no station is within `radius`.
  */
-export function analyze(stations, { nx, ny, x0, y0, cell, length, radius }) {
+export function analyze(stations, { nx, ny, x0, y0, cell, length, radius, min = 0 }) {
   const reach = Math.max(3 * length, radius), bins = new Map();
   const bin = (i, j) => i + "," + j;
   for (const s of stations) {
@@ -60,7 +60,7 @@ export function analyze(stations, { nx, ny, x0, y0, cell, length, radius }) {
     for (let i = 0; i < nx; i++) {
       const list = near(x0 + (i + 0.5) * cell, y0 + (j + 0.5) * cell);
       if (!list.some(([, d]) => d <= radius * radius)) continue;
-      grid[j * nx + i] = Math.max(0, mean(list, k1, s => s.v) + mean(list, k2, s => residual.get(s)));
+      grid[j * nx + i] = Math.max(min, mean(list, k1, s => s.v) + mean(list, k2, s => residual.get(s)));
     }
   }
   return grid;

@@ -1,5 +1,6 @@
 // Draws the gridded report map on a canvas. No map service or library.
-import { analyze, shade, legend, RAMPS, FLOOR, SMOOTH } from "./grid.js";
+import { shade, legend, RAMPS, FLOOR } from "./grid.js";
+import { buildField } from "./analysis.js";
 import { showAmount } from "./reports.js";
 
 export const CREDIT = "Data compiled and map created by Aaron Perry (aaronperry-dev.github.io)";
@@ -26,11 +27,32 @@ function frame(office, points, extent, lonOf) {
   west = midLon - wide / kx / 2; north = midLat + tall / ky / 2;
   return {
     height, wide, tall, scale,
+    box: [west, north - tall / ky, west + wide / kx, north],
+    lonlat: (x, y) => [west + x / kx, north - y / ky],     // from km
     km: (lon, lat) => [(lonOf(lon) - west) * kx, (north - lat) * ky],
     px: (lon, lat) => [(lonOf(lon) - west) * kx * scale, HEAD + (north - lat) * ky * scale],
     // basemap rings are already in the office's longitude convention
     raw: (lon, lat) => [(lon - west) * kx * scale, HEAD + (north - lat) * ky * scale],
   };
+}
+
+const longitude = office => lon => (office.wrap && lon > 0 ? lon - 360 : lon);
+
+/** [west, south, east, north] that terrain data must cover: the whole map and every report. */
+export function mapBox(office, points, extent) {
+  const lonOf = longitude(office);
+  const [w, s, e, n] = frame(office, points, extent, lonOf).box;
+  const lons = points.map(p => lonOf(p.lon)), lats = points.map(p => p.lat);
+  return [Math.min(w, ...lons), Math.min(s, ...lats), Math.max(e, ...lons), Math.max(n, ...lats)];
+}
+
+/** Kilometre positions, values and elevations of the points that go into the analysis. */
+export function stationsFor(office, points, extent, used, terrain) {
+  const f = frame(office, points, extent, longitude(office));
+  return used.map(p => {
+    const [x, y] = f.km(p.lon, p.lat);
+    return { x, y, v: p.value, z: terrain ? terrain.at(p.lat, p.lon) : 0 };
+  });
 }
 
 function outline(ctx, f, rings) {
@@ -59,12 +81,14 @@ function fit(ctx, text, width) {
 
 /**
  * options: {office, base, points, excluded:Set, ramp, title, period, sourceLine,
- *           extent, smooth, shading, values, clip}. Returns what hovering needs.
+ *           extent, smooth, shading, values, clip, method, terrain, fine, note}.
+ * A point with `early: true` is drawn hollow and takes no part in the shading.
+ * Returns what hovering needs, with the fitted terrain trend if there is one.
  */
 export function drawMap(canvas, options) {
   const { office, base, points, excluded, ramp } = options;
-  const lonOf = lon => (office.wrap && lon > 0 ? lon - 360 : lon);
-  const used = points.filter(p => !excluded.has(p.key));
+  const lonOf = longitude(office);
+  const used = points.filter(p => !p.early && !excluded.has(p.key));
   const f = frame(office, points, options.extent, lonOf), total = HEAD + f.height + FOOT;
   const ratio = 2;                                   // sharp on screen and in the saved image
   canvas.width = W * ratio;
@@ -82,24 +106,33 @@ export function drawMap(canvas, options) {
   outline(ctx, f, base.states); ctx.fillStyle = "#efefec"; ctx.fill("evenodd");
   outline(ctx, f, base.area); ctx.fillStyle = "#fbfbf8"; ctx.fill("evenodd");
 
-  const cell = Math.max(1.5, f.wide / 360), nx = Math.ceil(f.wide / cell), ny = Math.ceil(f.tall / cell);
-  const [length, radius] = SMOOTH[options.smooth];
-  const stations = used.map(p => {
-    const [x, y] = f.km(p.lon, p.lat);
-    return { x, y, v: p.value };
+  const stations = stationsFor(office, points, options.extent, used, options.terrain);
+  const elevation = options.terrain && ((x, y) => {
+    const [lon, lat] = f.lonlat(x, y);
+    return options.terrain.at(lat, lon);
   });
-  const grid = stations.length ? analyze(stations, { nx, ny, x0: 0, y0: 0, cell, length, radius }) : null;
+  const field = stations.length ? buildField(stations, {
+    wide: f.wide, tall: f.tall, method: options.method, smooth: options.smooth,
+    terrain: Boolean(options.terrain), fine: options.fine, elevation,
+  }) : null;
+  const { grid = null, sd = null, nx = 0, ny = 0, cell = 1, trend = null } = field || {};
   if (grid && options.shading) {
-    ctx.save();
-    outline(ctx, f, options.clip || !base.states.length ? base.area : base.states);
-    ctx.clip("evenodd");
-    const size = cell * f.scale;
+    // one pixel per cell, then scaled up without blurring
+    const layer = document.createElement("canvas");
+    layer.width = nx;
+    layer.height = ny;
+    const pen = layer.getContext("2d");
     for (let j = 0; j < ny; j++) {
       for (let i = 0; i < nx; i++) {
         const color = shade(grid[j * nx + i], steps, floor);
-        if (color) { ctx.fillStyle = color; ctx.fillRect(i * size, HEAD + j * size, size + 0.6, size + 0.6); }
+        if (color) { pen.fillStyle = color; pen.fillRect(i, j, 1, 1); }
       }
     }
+    ctx.save();
+    outline(ctx, f, options.clip || !base.states.length ? base.area : base.states);
+    ctx.clip("evenodd");
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(layer, 0, HEAD, nx * cell * f.scale, ny * cell * f.scale);
     ctx.restore();
   }
   outline(ctx, f, base.counties); ctx.strokeStyle = "#00000030"; ctx.lineWidth = 0.7; ctx.stroke();
@@ -133,6 +166,12 @@ export function drawMap(canvas, options) {
     if (x < 0 || x > W || y < HEAD || y > HEAD + f.height) continue;
     const out = excluded.has(p.key);
     dots.push({ x, y, p, out });
+    if (p.early) {                       // hollow: seen on the map, not used
+      ctx.beginPath(); ctx.arc(x, y, radiusPx, 0, 7);
+      ctx.fillStyle = "#ffffffb0"; ctx.fill();
+      ctx.strokeStyle = "#444"; ctx.lineWidth = 1.1; ctx.stroke();
+      continue;
+    }
     if (out) {
       ctx.strokeStyle = "#555"; ctx.lineWidth = 1.5; ctx.beginPath();
       ctx.moveTo(x - 4, y - 4); ctx.lineTo(x + 4, y + 4); ctx.moveTo(x + 4, y - 4); ctx.lineTo(x - 4, y + 4);
@@ -156,8 +195,8 @@ export function drawMap(canvas, options) {
   ctx.strokeStyle = "#222"; ctx.lineWidth = 1; ctx.strokeRect(0.5, HEAD + 0.5, W - 1, f.height - 1);
 
   ctx.textBaseline = "alphabetic";
-  const count = `${used.length} location${used.length === 1 ? "" : "s"}`;
-  const note = "Unofficial · shading is an estimate";
+  const count = `${used.length} Location${used.length === 1 ? "" : "s"}`;
+  const note = (options.note || "Unofficial · Shading Is an Estimate") + (trend ? " · Terrain-Adjusted" : "");
   ctx.font = "13px system-ui,sans-serif";
   const reserved = ctx.measureText(note).width + 30;
   ctx.fillStyle = "#111"; ctx.font = "bold 20px system-ui,sans-serif";
@@ -178,13 +217,13 @@ export function drawMap(canvas, options) {
   });
   ctx.strokeStyle = "#0006"; ctx.strokeRect(12, top, items.length * step, 13);
   ctx.font = "11px system-ui,sans-serif";
-  ctx.fillStyle = "#111"; ctx.fillText("inches", 20 + items.length * step, top + 11);
+  ctx.fillStyle = "#111"; ctx.fillText("Inches", 20 + items.length * step, top + 11);
   ctx.fillText(CREDIT, 12, top + 46);
   ctx.textAlign = "right"; ctx.fillStyle = "#555";
   ctx.fillText(options.sourceLine, W - 12, top + 46);
   ctx.textAlign = "left";
 
-  return { f, dots, grid, nx, ny, cell, total, width: W, head: HEAD, ramp };
+  return { f, dots, grid, sd, nx, ny, cell, trend, total, width: W, head: HEAD, ramp };
 }
 
 /** Pointer position on the map: nearest dot and the estimate under the pointer. */
@@ -198,12 +237,15 @@ export function probe(canvas, view, event) {
     const k = (d.x - x) ** 2 + (d.y - y) ** 2;
     if (k < dist) { best = d; dist = k; }
   }
-  let estimate = null;
-  const { f, grid, nx, ny, cell, head } = view;
+  let estimate = null, spread = null;
+  const { f, grid, sd, nx, ny, cell, head } = view;
   if (grid && y >= head && y < head + f.height) {
     const i = Math.floor(x / f.scale / cell), j = Math.floor((y - head) / f.scale / cell);
     const v = i >= 0 && i < nx && j >= 0 && j < ny ? grid[j * nx + i] : NaN;
-    if (!Number.isNaN(v)) estimate = v;
+    if (!Number.isNaN(v)) {
+      estimate = v;
+      if (sd) spread = sd[j * nx + i];
+    }
   }
-  return { best, estimate, left: event.clientX - r.left, top: event.clientY - r.top, width: r.width };
+  return { best, estimate, spread, left: event.clientX - r.left, top: event.clientY - r.top, width: r.width };
 }

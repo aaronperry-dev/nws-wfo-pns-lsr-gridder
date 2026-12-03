@@ -5,14 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>NWS PNS and LSR Report Gridder</title>
   <meta name="description" content="Pick an NWS forecast office and storm dates, then map and grid its public information statement and local storm report totals.">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://mesonet.agron.iastate.edu; img-src 'self' data: blob:; base-uri 'none'; form-action 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://mesonet.agron.iastate.edu https://elevation-tiles-prod.s3.amazonaws.com; img-src 'self' data: blob:; base-uri 'none'; form-action 'self'">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2308519c'/%3E%3Ccircle cx='8' cy='8' r='3.5' fill='%23ffff96'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <header>
     <h1>NWS PNS and LSR Report Gridder</h1>
-    <p>Storm totals reported by a forecast office, mapped and gridded.</p>
+    <p>Storm Totals Reported by a Forecast Office, Mapped and Gridded</p>
   </header>
 
   <main>
@@ -68,7 +68,25 @@
         <button type="button" id="csv">Download CSV</button>
         <button type="button" id="restore" hidden></button>
       </div>
-      <fieldset class="observers"><legend>Observers (number of reports)</legend><div id="groups" class="set"></div></fieldset>
+      <fieldset class="observers"><legend>Observers (Number of Reports)</legend><div id="groups" class="set"></div></fieldset>
+      <fieldset class="analysis">
+        <legend>Analysis</legend>
+        <div class="set">
+          <label><input type="checkbox" id="complete">Complete reports only</label>
+          <label>Snow ended <input type="datetime-local" id="cutoff"></label>
+          <label>Method
+            <select id="method">
+              <option value="barnes">Barnes</option>
+              <option value="kriging">Kriging (smoothing set from the data)</option>
+            </select>
+          </label>
+          <label><input type="checkbox" id="terrain">Terrain adjustment</label>
+          <label title="A finer grid for terrain, about 0.8 km for most offices"><input type="checkbox" id="fine" disabled>Fine detail</label>
+        </div>
+        <p id="cutoffnote" class="hint"></p>
+        <p id="trend" class="hint" hidden></p>
+        <p id="accuracy" role="status"></p>
+      </fieldset>
 
       <div class="layout">
         <div>
@@ -77,18 +95,17 @@
             <div id="tip" class="tip" hidden></div>
           </div>
           <p class="note">Hover or tap a dot for details. Click a dot to leave a suspect report out of the
-            shading, and click it again to put it back. Shading is interpolated between reports and does
-            not account for terrain.</p>
+            shading, and click it again to put it back. Shading is interpolated between reports.</p>
         </div>
         <aside>
           <dl id="stats" class="stats"></dl>
-          <h2>Statements checked</h2>
+          <h2>Statements Checked</h2>
           <ul id="products" class="products"></ul>
         </aside>
       </div>
 
       <div class="reports">
-        <h2>Reports on the map</h2>
+        <h2>Reports on the Map</h2>
         <div class="scroll"><table id="table"></table></div>
       </div>
     </section>
@@ -99,7 +116,10 @@
       (<a href="https://aaronperry-dev.github.io">aaronperry-dev.github.io</a>).
       Reports from NWS products archived by the
       <a href="https://mesonet.agron.iastate.edu/wx/afos/list.phtml">Iowa Environmental Mesonet</a>.
-      Boundaries: NWS, US Census Bureau and Natural Earth. City names: GeoNames (CC BY 4.0).</p>
+      Boundaries: NWS, US Census Bureau and Natural Earth. City names: GeoNames (CC BY 4.0).
+      Elevation: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain Tiles</a>
+      (U.S. 3DEP, SRTM and GMTED2010 courtesy of the U.S. Geological Survey; Canada data under the
+      Open Government Licence – Canada; ETOPO1 from NOAA; other sources at the link).</p>
     <p>Unofficial. Not an NWS product. Check the original statements before relying on a value.</p>
   </footer>
   <noscript><p class="status">This page needs JavaScript.</p></noscript>

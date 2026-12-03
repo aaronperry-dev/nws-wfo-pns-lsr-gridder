@@ -1,7 +1,9 @@
 import { fetchLsr, fetchPns, productUrl } from "./archive.js";
 import { RAMPS, shade } from "./grid.js";
-import { drawMap, probe } from "./map.js";
-import { ELEMENTS, GROUPS, TRACE, combine, select, showAmount, sourceGroup, stormWindow, toCsv } from "./reports.js";
+import { crossValidate } from "./analysis.js";
+import { drawMap, mapBox, probe, stationsFor } from "./map.js";
+import { loadTerrain } from "./terrain.js";
+import { ELEMENTS, GROUPS, TRACE, combine, select, showAmount, sourceGroup, stormWindow, toCsv, zonedToUtc, titleCase } from "./reports.js";
 
 const MAX_DAYS = 14;
 const SOURCE_TEXT = {
@@ -21,6 +23,9 @@ let running = null;              // AbortController of a search in progress
 const groups = new Set(GROUPS);
 const excluded = new Map();      // element -> keys clicked off the map
 const sort = { column: "value", direction: -1 };
+let cutoffEdited = false;        // true once the user sets "Snow ended" themselves
+let terrain = null;              // {key, at} for the box last loaded
+let terrainLoading = null;
 
 function node(tag, text, className) {
   const e = document.createElement(tag);
@@ -114,6 +119,7 @@ async function search() {
 
     data = { query, office, base, window: window_, reports, products: pns && !pns.error ? pns.products : null };
     excluded.clear();
+    cutoffEdited = false;
     const inWindow = reports.filter(r => r.time >= window_.from && r.time < window_.to);
     const have = Object.keys(ELEMENTS).filter(e => inWindow.some(r => r.element === e));
     // open on snowfall when there is any
@@ -163,15 +169,76 @@ function render() {
   }));
 
   rows = element ? combine(select(data.reports, { element, from: w.from, to: w.to, groups })) : [];
+  markEarly();
   renderMap();
+  renderAccuracy();
   renderStats();
   renderTable();
   const out = element ? leftOut().size : 0;
   $("restore").hidden = !out;
   $("restore").textContent = `Restore ${out} left out`;
-  $("png").disabled = $("csv").disabled = !rows.length;
+  $("png").disabled = $("csv").disabled = !used().length;
+  $("smooth").disabled = $("method").value === "kriging";
+  $("fine").disabled = !$("terrain").checked;
   $("clip").disabled = !$("shading").checked;
   $("map").setAttribute("aria-label", `Map of ${rows.length} reports for ${office.id}`);
+}
+
+// ------------------------------------------------------------ analysis choices
+
+/** Locations that go into the shading, statistics and downloads. */
+const used = () => rows.filter(r => !r.early && !leftOut().has(r.key));
+
+/** The "Snow ended" time in the office's time zone, or null. */
+function cutoff() {
+  const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec($("cutoff").value);
+  return m ? zonedToUtc(+m[1], +m[2], +m[3], +m[4], +m[5], data.office.tz) : null;
+}
+
+/** Wall-clock text a datetime-local box accepts, rounded down to the hour. */
+function localInput(ms, timeZone) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23",
+  }).formatToParts(ms).map(x => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:00`;
+}
+
+function markEarly() {
+  // until the user says otherwise, suggest a time that keeps the latest 60% of locations
+  if (!cutoffEdited) {
+    const times = rows.map(r => r.last).sort((a, b) => a - b);
+    $("cutoff").value = times.length ? localInput(times[Math.floor(times.length * 0.4)], data.office.tz) : "";
+  }
+  const at = cutoff(), only = $("complete").checked && at !== null;
+  rows = rows.map(r => ({ ...r, early: only && r.last < at }));
+  const dropped = rows.filter(r => r.early).length;
+  $("cutoffnote").textContent = (cutoffEdited ? "" : "“Snow ended” is a guess from the report times. Set it to when the snow actually stopped. ")
+    + (only ? `${dropped} earlier locations are shown as hollow dots and not used.` : "");
+}
+
+/** Elevation for the current map, or null when it is off or still loading. */
+function terrainFor() {
+  if (!$("terrain").checked || !rows.length) return null;
+  const box = mapBox(data.office, rows, $("extent").value), key = box.map(v => v.toFixed(3)).join(",");
+  if (terrain?.key === key) return terrain;
+  if (terrainLoading !== key) {
+    terrainLoading = key;
+    loadTerrain(box, AbortSignal.timeout(60000)).then(got => {
+      if (terrainLoading !== key) return;
+      terrainLoading = null;
+      terrain = { key, at: got.at };
+      render();
+    }).catch(error => {
+      if (terrainLoading !== key) return;
+      terrainLoading = null;
+      $("terrain").checked = false;
+      render();
+      $("trend").hidden = false;
+      $("trend").className = "warn";
+      $("trend").textContent = `Terrain adjustment is off: could not load elevation data (${error.message}).`;
+    });
+  }
+  return null;
 }
 
 function renderMap() {
@@ -181,31 +248,73 @@ function renderMap() {
   const { office, base, query } = data;
   const { label, ramp } = ELEMENTS[element];
   const dates = query.start === query.end ? day(query.start) : `${day(query.start)} to ${day(query.end)}`;
+  const ground = terrainFor();
+  const after = $("complete").checked && cutoff() !== null ? `, Reports After ${when(cutoff(), office.tz)}`
+    : query.morning ? ", Through Noon the Next Day" : "";
+  const method = $("method").value;
   view = drawMap($("map"), {
     office, base, points: rows, excluded: leftOut(), ramp,
-    title: `NWS ${office.name}: ${label.toLowerCase()} reports (inches)`,
-    period: `Storm of ${dates}${query.morning ? ", through noon the next day" : ""}`,
+    title: `NWS ${office.name}: ${titleCase(label)} Reports (Inches)`,
+    period: `Storm of ${dates}${after}`,
     sourceLine: `Reports: ${SOURCE_TEXT[query.source]} via IEM`,
     extent: $("extent").value, smooth: $("smooth").value,
     shading: $("shading").checked, values: $("values").checked, clip: $("clip").checked,
+    method, terrain: ground, fine: $("fine").checked,
+    note: `Unofficial Estimate · ${method === "kriging" ? "Kriging" : `Barnes, ${$("smooth").value}`}`,
   });
+  renderTrend(ground);
+}
+
+function renderTrend(ground) {
+  const line = $("trend"), trend = view?.trend;
+  line.hidden = !$("terrain").checked;
+  line.className = "hint";
+  if (line.hidden) return;
+  if (!ground) { line.textContent = "Loading elevation data…"; return; }
+  if (!trend) {
+    line.textContent = "Not enough reports, or too little difference in their elevations, to fit a terrain effect.";
+    return;
+  }
+  const signed = `${trend.slope >= 0 ? "+" : "−"}${Math.abs(trend.slope).toFixed(2)}`;
+  line.textContent = `Fitted: ${signed} in per 100 m of elevation (± ${trend.margin.toFixed(2)}).`
+    + (trend.reliable ? "" : " The signal is too weak to trust for this storm.")
+    + ` Nothing is extrapolated above the highest report (${Math.round(trend.maxZ)} m).`
+    + ` Grid spacing ${view.cell.toFixed(1)} km.`;
+  if (!trend.reliable) line.className = "warn";
+}
+
+/** Predict each report after "Snow ended" from the others, under the current settings. */
+function renderAccuracy() {
+  const line = $("accuracy"), at = element ? cutoff() : null;
+  const ground = $("terrain").checked ? terrainFor() : null;
+  if (!element || ($("terrain").checked && !ground)) { line.textContent = ""; return; }
+  const train = used();
+  const stations = stationsFor(data.office, rows, $("extent").value, train, ground);
+  const targets = train.flatMap((r, i) => (at === null || r.last >= at ? [i] : []));
+  const score = crossValidate(stations, targets, {
+    method: $("method").value, smooth: $("smooth").value, terrain: Boolean(ground),
+  });
+  line.textContent = score
+    ? `Average miss with these settings: ${score.mae.toFixed(element === "precip" ? 2 : 1)} in `
+      + `(${score.n} reports${at === null ? "" : ` from after ${when(at, data.office.tz)}`}, each predicted from the others).`
+    : "Too few reports to score these settings.";
 }
 
 function renderStats() {
-  const used = rows.filter(r => !leftOut().has(r.key));
-  const sorted = used.map(r => r.value).sort((a, b) => a - b);
+  const mapped = used();
+  const sorted = mapped.map(r => r.value).sort((a, b) => a - b);
   const mid = sorted.length >> 1;
   const median = !sorted.length ? null : sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-  const top = used.reduce((a, b) => (!a || b.value > a.value ? b : a), null);
+  const top = mapped.reduce((a, b) => (!a || b.value > a.value ? b : a), null);
   const stat = (term, value, detail) => {
     const box = node("div"), dd = node("dd", value);
     if (detail) dd.append(node("small", detail));
     box.append(node("dt", term), dd);
     return box;
   };
-  const kinds = new Set(used.map(r => r.kind));
+  const kinds = new Set(mapped.map(r => r.kind));
   $("stats").replaceChildren(
-    stat("Locations", String(used.length), [...kinds].sort().join(" and ")),
+    stat("Locations", String(mapped.length), [...kinds].sort().join(" and ")),
     stat("Highest", top ? amountText(top.value) : "—", top ? [top.name, top.state].filter(Boolean).join(", ") : ""),
     stat("Median", median === null ? "—" : amountText(median)),
     stat("Statements", data.products ? String(data.products.length) : "—",
@@ -220,14 +329,14 @@ function renderProducts() {
   // statements with mappable reports first
   const ordered = [...data.products].sort((a, b) => (b.mapped > 0) - (a.mapped > 0) || (b.issued || 0) - (a.issued || 0));
   list.replaceChildren(...ordered.map(p => {
-    const item = node("li");
+    const item = node("li"), headline = titleCase(p.headline);
     if (p.id) {
-      const link = node("a", p.headline);
+      const link = node("a", headline);
       link.href = productUrl(p.id);
       link.target = "_blank";
       link.rel = "noopener";
       item.append(link);
-    } else item.append(node("span", p.headline));
+    } else item.append(node("span", headline));
     const issued = p.issued ? `Issued ${when(p.issued, data.office.tz)}` : "Issue time not read";
     item.append(node("small", `${issued} · ${p.mapped ? `${p.mapped} reports in the window` : "no reports mapped from it"}`));
     return item;
@@ -257,7 +366,7 @@ function renderTable() {
     (typeof a[sort.column] === "number" ? a[sort.column] - b[sort.column]
       : String(a[sort.column]).localeCompare(String(b[sort.column]))));
   const body = ordered.map(r => {
-    const tr = node("tr", undefined, leftOut().has(r.key) ? "out" : "");
+    const tr = node("tr", undefined, leftOut().has(r.key) ? "out" : r.early ? "early" : "");
     const value = node("td"), swatch = node("i");
     swatch.style.background = shade(r.value, RAMPS[ELEMENTS[element].ramp], 0) || "#fff";
     value.append(swatch, amountText(r.value));
@@ -289,10 +398,13 @@ function describe(at) {
   if (at.best) {
     const p = at.best.p;
     return `${p.name}: ${amountText(p.value)} · ${when(p.time, data.office.tz)} · ${p.source || p.kind}`
-      + (p.period ? ` · ${p.period} total` : "") + (at.best.out ? " · left out" : "");
+      + (p.period ? ` · ${p.period} total` : "") + (at.best.out ? " · left out" : "")
+      + (p.early ? " · before the snow ended, not used" : "");
   }
   if (at.estimate !== null && $("shading").checked) {
-    return `Estimate here: ${at.estimate.toFixed(view.ramp === "qpf" ? 2 : 1)} in`;
+    const places = view.ramp === "qpf" ? 2 : 1;
+    return `Estimate here: ${at.estimate.toFixed(places)} in`
+      + (at.spread === null ? "" : ` (± ${at.spread.toFixed(places)})`);
   }
   return "";
 }
@@ -313,7 +425,7 @@ function click(event) {
   const at = probe($("map"), view, event);
   const touch = event.pointerType === "touch";
   // a first tap on a touch screen only shows the details
-  if (!at.best || (touch && tapped !== at.best.p.key)) {
+  if (!at.best || at.best.p.early || (touch && tapped !== at.best.p.key)) {
     tapped = at.best ? at.best.p.key : null;
     hover(event);
     return;
@@ -358,10 +470,13 @@ async function start() {
     $("morning").checked = true;
     search();
   };
-  for (const id of ["extent", "smooth", "shading", "values", "clip"]) $(id).onchange = render;
+  for (const id of ["extent", "smooth", "shading", "values", "clip", "complete", "method", "terrain", "fine"]) {
+    $(id).onchange = render;
+  }
+  $("cutoff").onchange = () => { cutoffEdited = $("cutoff").value !== ""; render(); };
   $("restore").onclick = () => { leftOut().clear(); render(); };
   $("png").onclick = () => $("map").toBlob(blob => save(blob, `${fileStem()}.png`));
-  $("csv").onclick = () => save(new Blob([toCsv(rows.filter(r => !leftOut().has(r.key)), data.office.tz)],
+  $("csv").onclick = () => save(new Blob([toCsv(used(), data.office.tz)],
                                          { type: "text/csv" }), `${fileStem()}.csv`);
   $("map").addEventListener("pointermove", hover);
   $("map").addEventListener("pointerleave", e => { if (e.pointerType !== "touch") $("tip").hidden = true; });

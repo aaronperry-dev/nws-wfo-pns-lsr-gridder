@@ -81,7 +81,32 @@ export function splitProducts(text) {
     .filter(p => p.trim() && !/^\s*ERROR:/.test(p));
 }
 
-const STATE_NAMES = /^(Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming|District of Columbia|Puerto Rico)$/i;
+const STATES = ("Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming|District of Columbia|Puerto Rico").split("|");
+const STATE_NAMES = new RegExp(`^(${STATES.join("|")})$`, "i");
+
+const SMALL_WORDS = new Set("a an and as at but by for in nor of on or per the to via vs".split(" "));
+const ABBREVIATIONS = new Set(("nws noaa wfo am pm est edt cst cdt mst mdt pst pdt akst akdt hst chst utc " +
+  "asos awos coop raws mph pns lsr").split(" "));
+
+/**
+ * Title Case for headlines: "24 HOUR SNOWFALL REPORTS" becomes "24-hour Snowfall Reports".
+ * Short joining words stay lowercase except at either end. In a headline already written in
+ * mixed case, capitals inside a word are kept.
+ */
+export function titleCase(text) {
+  const letters = text.replace(/[^a-z]/gi, ""), capitals = letters.replace(/[^A-Z]/g, "");
+  const source = capitals.length >= 0.6 * letters.length ? text.toLowerCase() : text;
+  const words = [...source.matchAll(/[A-Za-z0-9’']+/g)];
+  const first = words[0]?.index, last = words.at(-1)?.index;
+  return source.replace(/[A-Za-z0-9’']+/g, (word, at) => {
+    const low = word.toLowerCase();
+    if (low === "cocorahs") return "CoCoRaHS";
+    if (ABBREVIATIONS.has(low)) return low.toUpperCase();
+    if (/^\d/.test(word)) return low.replace(/(am|pm)$/, m => m.toUpperCase());
+    if (SMALL_WORDS.has(low) && at !== first && at !== last) return low;
+    return word[0].toUpperCase() + word.slice(1);
+  }).replace(/\b(\d+)[ -]hour\b/gi, "$1-hour");
+}
 
 /** Issuance time, headline and archive ID of one product. */
 export function productInfo(text) {
@@ -103,8 +128,9 @@ export function productInfo(text) {
     id = `${utc}-${wmo[2]}-${wmo[1]}-${wmo[3]}`;
   }
   // the first "...HEADLINE..." line that is not a county or state heading inside a table
-  const headline = [...text.matchAll(/^\.\.\.(.+?)(?:\.\.\.)?\s*$/gm)].map(m => m[1].trim())
-    .find(line => !/\b(county|counties|parish|borough)$/i.test(line) && !STATE_NAMES.test(line));
+  const headline = [...text.matchAll(/^\.\.\.(.+?)(?:\.\.\.)?\s*$/gm)]
+    .map(m => m[1].replace(/^[.\s]+|[.\s]+$/g, ""))
+    .find(line => /[a-z]/i.test(line) && !/\b(county|counties|parish|borough)$/i.test(line) && !STATE_NAMES.test(line));
   return { id, issued, local, headline: headline || "Public Information Statement" };
 }
 
@@ -317,7 +343,8 @@ export function combine(reports) {
     const exact = list.find(r => r.kind === "PNS") || best;   // PNS names and coordinates are more precise
     return { ...best, name: exact.name, lat: exact.lat, lon: exact.lon, source: best.source || exact.source,
              key: `${nameKey(first.name)}|${first.lat.toFixed(3)}|${first.lon.toFixed(3)}`,
-             count: new Set(list.map(r => r.time)).size };
+             count: new Set(list.map(r => r.time)).size,
+             last: Math.max(...list.map(r => r.time)) };
   });
 }
 

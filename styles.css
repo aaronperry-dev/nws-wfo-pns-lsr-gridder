@@ -32,13 +32,23 @@ button.primary, button.on { background: var(--accent); border-color: var(--accen
 .status p { margin: 4px 0; }
 .status .error { color: #c62828; font-weight: 600; }
 .no-map .layout { grid-template-columns: minmax(0, 1fr); }
-.no-map .toolbar, .no-map .observers, .no-map .note, .no-map #stats, .no-map .reports { display: none; }
+.no-map .toolbar, .no-map .observers, .no-map .analysis, .no-map .note, .no-map #stats, .no-map .reports { display: none; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 8px; }
 .toolbar label, .set label { display: inline-flex; gap: 5px; align-items: center; }
 .set { display: flex; flex-wrap: wrap; gap: 4px 10px; }
 #elements { gap: 4px; }
 .observers { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; padding: 4px 12px 8px; }
-.observers legend { font-size: 12px; color: var(--dim); }
+.observers legend, .analysis legend { font-size: 12px; color: var(--dim); }
+.analysis { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; padding: 4px 12px 8px; }
+.analysis .set { gap: 8px 18px; align-items: center; }
+.analysis label { flex-wrap: wrap; max-width: 100%; min-width: 0; }
+.analysis select, .analysis input[type="datetime-local"] { min-width: 0; }
+fieldset { min-width: 0; }
+.analysis p { margin: 6px 0 0; font-size: 13px; }
+.analysis p:empty { display: none; }
+#accuracy { font-weight: 600; }
+.warn { color: #b26a00; }
+tr.early td { color: var(--dim); font-style: italic; }
 .layout { display: grid; gap: 16px; grid-template-columns: minmax(0, 900px) minmax(0, 1fr); align-items: start; }
 @media (max-width: 1000px) { .layout { grid-template-columns: minmax(0, 1fr); } }
 .mapwrap { position: relative; }

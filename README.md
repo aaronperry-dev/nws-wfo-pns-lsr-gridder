@@ -36,9 +36,8 @@ Examples: `?office=GYX&start=2026-02-22&end=2026-02-23&source=both`,
 - Alaska, Hawaii, Guam and Puerto Rico offices can only be searched one at a time.
 - Across time zones, the window starts at midnight in the easternmost zone and ends in the
   westernmost; times are shown in the easternmost.
-- Terrain adjustment fits one elevation effect for the whole map. Over many states that figure
-  is a broad average, and can even change sign (one national storm fitted −0.08 in per 100 m),
-  so compare the map with it off.
+- Terrain adjustment fits one elevation effect per office. A fit can come out negative where
+  the coast, not the ground height, set the pattern, so compare the map with it off.
 - Large searches start with value labels off.
 
 ## How the Map Avoids Clutter
@@ -55,6 +54,20 @@ does not run across them. Straight state and national borders on land remain.
 Dots have a white edge so they stand out on shading of the same color. Grey means no report is
 near enough to estimate from, which is different from little or no snow. Reports set aside as
 partial are drawn as diamonds.
+
+## Terrain Adjustment and Fine Detail on Combined Maps
+
+- With several offices, **Terrain adjustment** fits each office's reports separately, as on that
+  office's own map, and blends the effects where offices meet (weighted by how near each
+  office's reports are, over about 30 km). A single slope across hundreds of kilometres mixed
+  coasts with mountains and was usually not told apart from zero, so nothing was applied.
+- An office gets no effect when its reports are too few, too level, or give a slope that cannot
+  be told apart from zero. The line under **Analysis** says which.
+- On six multi-office storm cases, the per-office fits moved the average miss by only about 0.02 in at
+  most, up or down, compared with no terrain adjustment. Treat it as shaping the map's detail in hilly
+  country, not as a proven gain in accuracy.
+- **Fine detail** halves the width of the grid's pixels. It adds no information, and on a wide
+  map the difference shows only when zoomed in.
 
 ## Zooming and Panning
 
@@ -103,8 +116,8 @@ partial are drawn as diamonds.
   report-to-report noise. Barnes is held within the range of the reports within 30 km (or the
   nearest 4). With kriging, hovering also shows one standard deviation of the estimate.
 - **Terrain adjustment** (off by default) fits inches per 100 m of elevation, together with a
-  broad horizontal trend. It is applied only when that figure can be told apart from zero, and
-  never extrapolates above the highest report.
+  broad horizontal trend, separately for each office on the map. It is applied only where that
+  figure can be told apart from zero, and never extrapolates above the highest report.
 - **Fine detail** halves the width of the grid's pixels, to about 0.4 km for most offices
   (coarser for large areas). It works with or without the other options and for any size of
   area. It sharpens terrain shape and lets fewer reports share a pixel; it adds no observations.

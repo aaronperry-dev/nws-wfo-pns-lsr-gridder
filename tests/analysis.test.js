@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildField, crossValidate, fitTrend, fitVariogram } from "../js/analysis.js";
+import { buildField, crossValidate, fitTerrain, fitTrend, fitVariogram } from "../js/analysis.js";
 import { analyze } from "../js/grid.js";
 import { metres, tilesFor } from "../js/terrain.js";
-import { combine, partialReports } from "../js/reports.js";
+import { combine, parseLsr, partialReports } from "../js/reports.js";
 
 // a repeatable scatter of stations over 200 x 200 km
 function scatter(n, value) {
@@ -178,4 +178,37 @@ test("fine detail halves the pixel width whether or not amounts are kept", () =>
     assert.equal(fine.cell, 900 / 1440);
     assert.ok(fine.cell <= usual.cell / 2 + 1e-9);
   }
+});
+
+// two offices far apart, one snowier uphill and the other snowier downhill
+const west = scatter(60, (s, random) => 3 + s.z / 100 + random() / 2).map(s => ({ ...s, g: "AAA" }));
+const east = scatter(60, (s, random) => 20 - s.z / 100 + random() / 2).map(s => ({ ...s, x: s.x + 500, g: "BBB" }));
+
+test("each office keeps its own elevation effect on a combined map", () => {
+  const both = [...west, ...east];
+  assert.equal(fitTrend(both).reliable, false);                       // one slope for all cancels out
+  const terrain = fitTerrain(both);
+  assert.deepEqual(terrain.offices.map(o => [o.id, o.applied]), [["AAA", true], ["BBB", true]]);
+  // away from the other office, exactly what that office's own map applies
+  for (const [stations, x] of [[west, 100], [east, 600]]) {
+    const alone = fitTerrain(stations);
+    for (const z of [50, 300]) assert.ok(Math.abs(terrain.lift(x, 100, z) - alone.lift(x, 100, z)) < 1e-9);
+  }
+  const options = { wide: 700, tall: 200, method: "kriging", smooth: "Standard", terrain: true, elevation: () => 500, ground: "t" };
+  assert.equal(buildField(both, options).applied, true);
+  const score = on => crossValidate(both, both.map((_, i) => i), { method: "kriging", terrain: on }).mae;
+  assert.ok(score(true) < score(false));
+});
+
+test("an office with nothing to fit gets no effect, without stopping the others", () => {
+  const few = east.slice(0, 10), terrain = fitTerrain([...west, ...few]);
+  assert.deepEqual(terrain.offices.map(o => [o.id, o.fitted, o.applied]), [["AAA", true, true], ["BBB", false, false]]);
+  assert.ok(Math.abs(terrain.lift(600, 100, 500)) < 1e-9);
+  assert.equal(fitTerrain([...few, ...few.map(s => ({ ...s, g: "AAA" }))]).lift, null);
+});
+
+test("storm reports carry the office that sent them", () => {
+  const properties = { typetext: "SNOW", magnitude: "4", unit: "Inch", wfo: "GYX", valid: "2026-02-23T12:00:00Z" };
+  const [report] = parseLsr({ features: [{ properties, geometry: { coordinates: [-70.9, 44] } }] });
+  assert.equal(report.office, "GYX");
 });

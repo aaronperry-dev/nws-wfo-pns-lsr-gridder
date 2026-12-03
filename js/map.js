@@ -93,7 +93,7 @@ export function stationsFor(office, points, extent, used, terrain) {
   const f = frame(office, points, extent, longitude(office));
   return used.map(p => {
     const [x, y] = f.km(p.lon, p.lat);
-    return { x, y, v: p.value, z: terrain ? terrain.at(p.lat, p.lon) : 0 };
+    return { x, y, v: p.value, z: terrain ? terrain.at(p.lat, p.lon) : 0, g: p.office };
   });
 }
 
@@ -261,7 +261,7 @@ export function drawMap(canvas, options) {
     terrain: Boolean(options.terrain), fine: options.fine, keep: options.keep, elevation,
     ground: options.terrain ? `${options.terrain.key} ${f.box}` : "",
   }) : null;
-  const { grid = null, sd = null, nx = 0, ny = 0, cell = 1, trend = null, applied = false, kept = 0 } = field || {};
+  const { grid = null, sd = null, nx = 0, ny = 0, cell = 1, trend = null, offices = null, applied = false, kept = 0 } = field || {};
   const shaded = Boolean(grid && options.shading);
   // which reports fall in each pixel, for pointing at the map
   const cells = new Map();
@@ -440,7 +440,7 @@ export function drawMap(canvas, options) {
   ctx.fillText(options.sourceLine, W - 12, top + 46);
   ctx.textAlign = "left";
 
-  return { f, window: window_, ratio, dots, grid, sd, nx, ny, cell, cells, kept, trend, applied,
+  return { f, window: window_, ratio, dots, grid, sd, nx, ny, cell, cells, kept, trend, offices, applied,
            total, width: W, head: HEAD, ramp };
 }
 

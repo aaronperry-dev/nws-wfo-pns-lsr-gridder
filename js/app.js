@@ -355,7 +355,7 @@ function renderMap() {
   $("tip").hidden = true;
   $("map").hidden = !element;
   $("zoombar").hidden = !element;
-  if (!element) { view = null; controls.drawn(); return; }
+  if (!element) { view = null; controls.drawn(); $("finenote").hidden = true; return; }
   const { office, base, query } = data;
   const { label, ramp } = ELEMENTS[element];
   const dates = query.start === query.end ? day(query.start) : `${day(query.start)} to ${day(query.end)}`;
@@ -377,7 +377,17 @@ function renderMap() {
   });
   zoom = zoomOf(view.f, view.window);
   controls.drawn();
+  renderFine();
   renderTrend(ground);
+}
+
+/** Says what Fine detail did: on a wide map it is too fine to see until zoomed in. */
+function renderFine() {
+  const line = $("finenote");
+  line.hidden = !$("fine").checked || !view?.grid;
+  if (line.hidden) return;
+  line.textContent = `Fine detail: grid pixels are ${view.cell.toFixed(1)} km across.`
+    + (view.f.wide > 500 ? " On a map this wide, zoom in to see the difference." : "");
 }
 
 function renderTrend(ground) {
@@ -386,6 +396,11 @@ function renderTrend(ground) {
   line.className = "hint";
   if (line.hidden) return;
   if (!ground) { line.textContent = "Loading elevation data…"; return; }
+  if (view?.offices) {
+    line.textContent = officeTrends(view.offices, view.cell);
+    if (!view.applied) line.className = "warn";
+    return;
+  }
   if (!trend) {
     line.textContent = "Not enough reports, or too little difference in their elevations, to fit a terrain effect.";
     return;
@@ -396,6 +411,22 @@ function renderTrend(ground) {
       ? `Nothing is extrapolated above the highest report (${Math.round(trend.maxZ)} m). Grid spacing ${view.cell.toFixed(1)} km.`
       : "That cannot be told apart from zero for this storm, so it is not applied.");
   if (!view.applied) line.className = "warn";
+}
+
+/** What was fitted, office by office, when the map has reports from several. */
+function officeTrends(offices, cell) {
+  const signed = v => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}`;
+  const used = offices.filter(o => o.applied), zero = offices.filter(o => o.fitted && !o.applied);
+  const thin = offices.filter(o => !o.fitted);
+  const named = list => (list.length > 8 ? `${list.length} offices` : list.map(o => o.id).join(", "));
+  const slopes = used.length > 8
+    ? `${used.length} offices (${signed(Math.min(...used.map(o => o.slope)))} to ${signed(Math.max(...used.map(o => o.slope)))})`
+    : used.map(o => `${o.id} ${signed(o.slope)}`).join(", ");
+  return "Terrain is fitted for each office separately, in inches per 100 m of elevation. "
+    + (used.length ? `Applied: ${slopes}. ` : "Applied nowhere. ")
+    + (zero.length ? `Not told apart from zero: ${named(zero)}. ` : "")
+    + (thin.length ? `Too few or too level reports to fit: ${named(thin)}. ` : "")
+    + (used.length ? `Nothing is extrapolated above an office's highest report. Grid spacing ${cell.toFixed(1)} km.` : "");
 }
 
 /** Predict each late report from the others, under the current settings. */

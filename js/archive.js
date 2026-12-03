@@ -147,7 +147,11 @@ export async function fetchLsr(offices, window, signal, progress) {
     const data = await get("lsr", lsrUrl(group, from, to), signal, r => r.json(), settled);
     const full = (data.features || []).length >= LSR_LIMIT;
     if (!full || (group.length === 1 && to - from <= SHORTEST)) {
-      for (const r of parseLsr(data)) reports.push(r);
+      for (const r of parseLsr(data)) {
+        // the archive's code for an office can differ from the one used here
+        r.office = (group.find(o => o.lsr === r.office) || (group.length === 1 ? group[0] : null))?.id || r.office;
+        reports.push(r);
+      }
     }
     return full;
   });
@@ -169,7 +173,7 @@ export async function fetchPns(offices, window, signal, progress, keep = () => t
       const key = parsed.info.id || body;
       if (products.has(key)) continue;
       const inWindow = parsed.reports.filter(r => r.time >= window.from && r.time < window.to && keep(r));
-      for (const r of parsed.reports) reports.push(r);
+      for (const r of parsed.reports) reports.push({ ...r, office: office.id });
       products.set(key, { ...parsed.info, office: office.id, mapped: inWindow.length });
     }
     return all.length >= PNS_LIMIT;

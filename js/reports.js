@@ -287,7 +287,7 @@ export function parseLsr(geojson) {
     const time = Date.parse(p.valid);
     if (!validSpot(+lat, +lon) || Number.isNaN(time)) continue;
     const issued = /^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)/.exec(p.product_id || "");
-    found.push({ kind: "LSR", element, value, lat: +lat, lon: +lon, name: properName(p.city || "Unnamed"),
+    found.push({ kind: "LSR", office: p.wfo || "", element, value, lat: +lat, lon: +lon, name: properName(p.city || "Unnamed"),
                  state: p.st || p.state || "", county: p.county || "", source: p.source || "",
                  time, period: "", remark: p.remark || "", productId: p.product_id || null,
                  issued: issued ? Date.UTC(+issued[1], +issued[2] - 1, +issued[3], +issued[4], +issued[5]) : time });

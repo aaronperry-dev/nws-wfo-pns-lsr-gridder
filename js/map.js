@@ -66,6 +66,27 @@ function outline(ctx, f, rings) {
   }
 }
 
+/** Mean width in pixels of a ring: small for slivers of coast and little islands. */
+function ringWidth(f, ring) {
+  let area = 0, length = 0;
+  let [px, py] = f.raw(...ring[ring.length - 1]);
+  for (const point of ring) {
+    const [x, y] = f.raw(...point);
+    area += px * y - x * py;
+    length += Math.hypot(x - px, y - py);
+    px = x; py = y;
+  }
+  return length ? Math.abs(area) / length : 0;
+}
+
+/** Strokes boundaries, with a hairline around islands that a heavy line would fill in. */
+function coast(ctx, f, rings, color, width) {
+  const small = [], large = [];
+  for (const ring of rings) (ringWidth(f, ring) < 8 ? small : large).push(ring);
+  outline(ctx, f, large); ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke();
+  outline(ctx, f, small); ctx.strokeStyle = "#0008"; ctx.lineWidth = 0.4; ctx.stroke();
+}
+
 function halo(ctx, text, x, y, fill = "#000") {
   ctx.lineWidth = 3; ctx.strokeStyle = "#ffffffe0"; ctx.lineJoin = "round";
   ctx.strokeText(text, x, y);
@@ -83,7 +104,7 @@ function fit(ctx, text, width) {
  * options: {office, base, points, excluded:Set, ramp, title, period, sourceLine,
  *           extent, smooth, shading, values, clip, method, terrain, fine, note}.
  * A point with `early: true` is drawn hollow and takes no part in the shading.
- * Returns what hovering needs, with the fitted terrain trend if there is one.
+ * Returns what hovering needs, with the fitted terrain trend and whether it was applied.
  */
 export function drawMap(canvas, options) {
   const { office, base, points, excluded, ramp } = options;
@@ -115,7 +136,7 @@ export function drawMap(canvas, options) {
     wide: f.wide, tall: f.tall, method: options.method, smooth: options.smooth,
     terrain: Boolean(options.terrain), fine: options.fine, elevation,
   }) : null;
-  const { grid = null, sd = null, nx = 0, ny = 0, cell = 1, trend = null } = field || {};
+  const { grid = null, sd = null, nx = 0, ny = 0, cell = 1, trend = null, applied = false } = field || {};
   if (grid && options.shading) {
     // one pixel per cell, then scaled up without blurring
     const layer = document.createElement("canvas");
@@ -137,8 +158,8 @@ export function drawMap(canvas, options) {
   }
   outline(ctx, f, base.counties); ctx.strokeStyle = "#00000030"; ctx.lineWidth = 0.7; ctx.stroke();
   outline(ctx, f, base.foreign); ctx.strokeStyle = "#00000055"; ctx.stroke();
-  outline(ctx, f, base.states); ctx.strokeStyle = "#333"; ctx.lineWidth = 1.1; ctx.stroke();
-  outline(ctx, f, base.area); ctx.strokeStyle = "#000"; ctx.lineWidth = 1.8; ctx.stroke();
+  coast(ctx, f, base.states, "#333", 1.1);
+  coast(ctx, f, base.area, "#000", 1.8);
 
   // city names, largest first, skipping any that would collide
   ctx.font = "12px system-ui,sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
@@ -196,7 +217,7 @@ export function drawMap(canvas, options) {
 
   ctx.textBaseline = "alphabetic";
   const count = `${used.length} Location${used.length === 1 ? "" : "s"}`;
-  const note = (options.note || "Unofficial · Shading Is an Estimate") + (trend ? " · Terrain-Adjusted" : "");
+  const note = (options.note || "Unofficial · Shading Is an Estimate") + (applied ? " · Terrain-Adjusted" : "");
   ctx.font = "13px system-ui,sans-serif";
   const reserved = ctx.measureText(note).width + 30;
   ctx.fillStyle = "#111"; ctx.font = "bold 20px system-ui,sans-serif";
@@ -223,7 +244,7 @@ export function drawMap(canvas, options) {
   ctx.fillText(options.sourceLine, W - 12, top + 46);
   ctx.textAlign = "left";
 
-  return { f, dots, grid, sd, nx, ny, cell, trend, total, width: W, head: HEAD, ramp };
+  return { f, dots, grid, sd, nx, ny, cell, trend, applied, total, width: W, head: HEAD, ramp };
 }
 
 /** Pointer position on the map: nearest dot and the estimate under the pointer. */

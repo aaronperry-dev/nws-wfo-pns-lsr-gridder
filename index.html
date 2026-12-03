@@ -72,12 +72,12 @@
       <fieldset class="analysis">
         <legend>Analysis</legend>
         <div class="set">
-          <label><input type="checkbox" id="complete">Complete reports only</label>
-          <label>Snow ended <input type="datetime-local" id="cutoff"></label>
+          <label><input type="checkbox" id="complete" checked>Screen out partial reports</label>
+          <label><span>Snow ended <span class="hint">(optional)</span></span> <input type="datetime-local" id="cutoff"></label>
           <label>Method
             <select id="method">
-              <option value="barnes">Barnes</option>
               <option value="kriging">Kriging (smoothing set from the data)</option>
+              <option value="barnes">Barnes (uses Smoothing)</option>
             </select>
           </label>
           <label><input type="checkbox" id="terrain">Terrain adjustment</label>

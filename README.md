@@ -23,22 +23,35 @@ Example: `?office=GYX&start=2026-02-22&end=2026-02-23&source=both`
 
 ## Analysis Options
 
-All are off by default.
+- **Screen out partial reports** (on by default). For snowfall, a location is set aside when at
+  least 3 locations within 30 km, observed 3 or more hours later, have a median at least 2 in
+  higher and it is under 75% of that median. It stays on the map as a hollow dot. Fill in
+  **Snow ended** to leave out everything observed before that time instead.
+- **Method:** ordinary kriging (default), with smoothing fitted to the storm's reports, or
+  two-pass Barnes (Local, Standard or Broad). Kriging smooths away half of the fitted
+  report-to-report noise. Barnes is held within the range of the reports within 30 km (or the
+  nearest 4). With kriging, hovering also shows one standard deviation of the estimate.
+- **Terrain adjustment** (off by default) fits inches per 100 m of elevation, together with a
+  broad horizontal trend. It is applied only when that figure can be told apart from zero, and
+  never extrapolates above the highest report.
+- **Fine detail** uses a grid of about 0.8 km (coarser for very large forecast areas) when
+  terrain is applied. It adds terrain shape, not new observations.
+- **Average miss** predicts each report from the later half of the storm from all the others.
+  Lower is better. It says nothing about places far from any report, such as high summits.
 
-- **Complete reports only** leaves out locations last observed before **Snow ended**. They stay on
-  the map as hollow dots. The starting time is only a guess (it keeps the latest 60% of
-  locations), so set it to when the snow actually stopped.
-- **Method:** two-pass Barnes (Local, Standard or Broad smoothing) or ordinary kriging, whose
-  smoothing is fitted to the storm's reports. With kriging, hovering also shows one standard
-  deviation of the estimate.
-- **Terrain adjustment** fits inches per 100 m of elevation, together with a broad horizontal
-  trend, and adds that effect back using terrain data. The page shows the fitted number and warns
-  when it cannot be told apart from zero. Nothing is extrapolated above the highest report.
-- **Fine detail** uses a grid of about 0.8 km (coarser for very large forecast areas) with terrain
-  adjustment. It adds terrain shape, not new observations.
-- **Average miss** predicts each report observed after Snow ended from all the others, so settings
-  can be compared storm by storm. Lower is better. It says nothing about places far from any
-  report, such as high summits.
+## How the Settings Were Chosen
+
+Tested on spotter reports from 11 snowstorms (GYX, BOX, ALY and BTV, February 2025 to February
+2026), by predicting late reports from the others:
+
+| Setup | Average Miss | With Reports Within 20 km Removed |
+|---|---|---|
+| Barnes on all reports | 1.82 in | 2.02 in |
+| Kriging on screened reports | 1.51 in | 1.64 in |
+
+Interpolation settings were compared on 7 of the storms and checked on the other 4; the
+screening rule was chosen on all 11. Terrain adjustment did not improve either score. These are
+scores at places that have reports, so they are optimistic for mountains and empty areas.
 
 ## What the Numbers Mean
 

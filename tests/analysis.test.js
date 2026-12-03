@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { buildField, crossValidate, fitTrend, fitVariogram } from "../js/analysis.js";
 import { analyze } from "../js/grid.js";
 import { metres, tilesFor } from "../js/terrain.js";
-import { combine } from "../js/reports.js";
+import { combine, partialReports } from "../js/reports.js";
 
 // a repeatable scatter of stations over 200 x 200 km
 function scatter(n, value) {
@@ -80,4 +80,42 @@ test("a location remembers when it was last observed", () => {
   const r = { kind: "LSR", element: "snow", lat: 44, lon: -71, name: "x", source: "", issued: 1 };
   const [got] = combine([{ ...r, value: 8, time: 100 }, { ...r, value: 2, time: 500 }]);
   assert.deepEqual([got.value, got.time, got.last], [8, 100, 500]);
+});
+
+test("Barnes stays within the range of nearby reports", () => {
+  // a steep step followed by a wide gap is where the sharpening pass overshoots
+  const stations = [];
+  for (let y = 20; y <= 180; y += 20) {
+    stations.push({ x: 40, y, v: 4, z: 0 }, { x: 60, y, v: 8, z: 0 }, { x: 75, y, v: 22, z: 0 });
+  }
+  const { grid } = buildField(stations, { ...area, method: "barnes" });
+  const raw = analyze(stations, { nx: 134, ny: 134, x0: 0, y0: 0, cell: 1.5, length: 18, radius: 40 });
+  assert.ok(Math.max(...finite(raw)) > 22.5, "the unlimited analysis overshoots here");
+  assert.ok(Math.max(...finite(grid)) <= 22 + 1e-4 && Math.min(...finite(grid)) >= 4 - 1e-4);
+});
+
+test("a terrain effect that cannot be told apart from zero is not applied", () => {
+  const noise = scatter(60, (s, random) => 8 + 4 * (random() - 0.5));
+  const options = { ...area, method: "kriging", elevation: () => 500 };
+  const asked = buildField(noise, { ...options, terrain: true });
+  assert.equal(asked.trend.reliable, false);
+  assert.equal(asked.applied, false);
+  assert.deepEqual(asked.grid, buildField(noise, options).grid);
+  const score = terrain => crossValidate(noise, [0, 5, 9], { method: "kriging", terrain }).mae;
+  assert.equal(score(true), score(false));
+  assert.equal(buildField(sloped, { ...options, terrain: true }).applied, true);
+});
+
+test("partial reports are those far below later reports nearby", () => {
+  const hour = 3600000;
+  const row = (key, value, hours, lat = 44, lon = -71) => ({ key, value, last: hours * hour, lat, lon });
+  const later = [row("a", 14, 20, 44.05), row("b", 15, 21, 44.1), row("c", 16, 22, 43.95)];
+  const found = partialReports([
+    row("early and low", 6, 5), row("early but as high", 13, 5), row("same time", 6, 20),
+    row("low but far away", 6, 5, 46), ...later,
+  ]);
+  assert.deepEqual([...found], ["early and low"]);
+  assert.equal(partialReports([row("x", 1, 5), ...later.slice(0, 2)]).size, 0);    // too few to judge
+  const islands = [-179.9, 179.9, 180].map((lon, i) => row(`p${i}`, 20, 20, 52, lon));
+  assert.deepEqual([...partialReports([row("west", 5, 1, 52, -179.95), ...islands])], ["west"]);
 });

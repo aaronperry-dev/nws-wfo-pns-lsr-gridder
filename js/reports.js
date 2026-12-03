@@ -348,6 +348,28 @@ export function combine(reports) {
   });
 }
 
+// A snowfall report is probably partial when reports around it, observed later, are much higher.
+const PARTIAL = { km: 30, later: 3 * 3600000, reports: 3, share: 0.75, short: 2 };
+
+/** Keys of the locations in `rows` (from combine) that look like partial storm totals. */
+export function partialReports(rows) {
+  const apart = (a, b) => {
+    const east = ((((a.lon - b.lon) % 360) + 540) % 360) - 180;
+    return Math.hypot((a.lat - b.lat) * 111.1, east * 111.32 * Math.cos((a.lat * Math.PI) / 180));
+  };
+  const found = new Set();
+  for (const row of rows) {
+    const later = rows
+      .filter(o => o.last >= row.last + PARTIAL.later && apart(row, o) < PARTIAL.km)
+      .map(o => o.value).sort((a, b) => a - b);
+    if (later.length < PARTIAL.reports) continue;
+    const mid = later.length >> 1;
+    const median = later.length % 2 ? later[mid] : (later[mid - 1] + later[mid]) / 2;
+    if (row.value < PARTIAL.share * median && median - row.value >= PARTIAL.short) found.add(row.key);
+  }
+  return found;
+}
+
 /** Reports of one element inside the window, from the chosen kinds and observer groups. */
 export function select(reports, { element, from, to, groups }) {
   return reports.filter(r => r.element === element && r.time >= from && r.time < to

@@ -1,12 +1,11 @@
 import { fetchLsr, fetchPns, productUrl } from "./archive.js";
-import { NOT_CONTIGUOUS, areaWindow, inArea, maxDays, mergeBase, needsOfficeFiles, officesArea, regionArea, widthKm } from "./areas.js";
+import { NOT_CONTIGUOUS, areaWindow, countyLines, inArea, maxDays, mergeBase, needsOfficeFiles, officesArea, regionArea } from "./areas.js";
 import { RAMPS, shade } from "./grid.js";
 import { crossValidate } from "./analysis.js";
 import { drawMap, mapBox, probe, stationsFor } from "./map.js";
 import { loadTerrain } from "./terrain.js";
 import { ELEMENTS, GROUPS, TRACE, combine, partialReports, select, showAmount, sourceGroup, toCsv, zonedToUtc, titleCase } from "./reports.js";
 
-const TERRAIN_WIDTH = 900;       // km: wider than this, one elevation effect makes no sense
 const MANY_VALUES = 700;         // locations above which values start switched off
 const TABLE_ROWS = 400;
 const STATEMENTS = 150;
@@ -137,9 +136,13 @@ async function loadFile(path) {
 
 async function loadBase(area) {
   const own = () => Promise.all(area.offices.map(o => loadFile(`data/map/${o.id}.json`)));
-  if (area.kind === "office") return (await own())[0];
+  const lakes = loadFile("data/lakes.json");
+  if (area.kind === "office") {
+    const [file] = await own();
+    return { ...file, counties: countyLines(file), lakes: await lakes };
+  }
   const [us, offices] = await Promise.all([loadFile("data/us.json"), needsOfficeFiles(area) ? own() : []]);
-  return mergeBase(area, us, offices);
+  return { ...mergeBase(area, us, offices), lakes: await lakes };
 }
 
 async function search() {
@@ -212,10 +215,6 @@ async function search() {
     // open on snowfall when there is any
     element = have.find(e => e === "snow" && inWindow.some(r => r.element === e && r.value > 0)) || have[0] || null;
 
-    const wide = widthKm(area) > TERRAIN_WIDTH;
-    if (wide) $("terrain").checked = false;
-    $("terrain").disabled = wide;
-    $("terrain").parentElement.title = wide ? `Only for areas up to about ${TERRAIN_WIDTH} km across` : "";
     // thousands of numbers hide the map, so start large searches without them
     const crowded = element && locations(element).length > MANY_VALUES;
     if (crowded && $("values").checked) { $("values").checked = false; valuesHidden = true; }
@@ -279,7 +278,6 @@ function render() {
   $("restore").textContent = `Restore ${out} left out`;
   $("png").disabled = $("csv").disabled = !used().length;
   $("smooth").disabled = $("method").value === "kriging";
-  $("fine").disabled = !$("terrain").checked || $("keep").checked;
   $("clip").disabled = !$("shading").checked;
   $("map").setAttribute("aria-label", `Map of ${rows.length} reports for ${data.area.name}`);
 }

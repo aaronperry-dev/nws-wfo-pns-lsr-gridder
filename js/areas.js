@@ -69,13 +69,42 @@ export function widthKm(area) {
 }
 
 /**
+ * A map file's county outlines as open lines, without the edges where the file was cut to a
+ * rectangle. Drawn, those edges are straight lines along parallels and meridians.
+ */
+export function countyLines(file) {
+  const box = [Infinity, Infinity, -Infinity, -Infinity];            // the rectangle it was cut to
+  for (const layer of [file.states, file.counties, file.foreign]) {
+    for (const ring of layer || []) {
+      for (const [x, y] of ring) {
+        box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y);
+        box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y);
+      }
+    }
+  }
+  const on = (a, b, at) => Math.abs(a - at) < 0.0015 && Math.abs(b - at) < 0.0015;
+  const cut = (p, q) => on(p[0], q[0], box[0]) || on(p[0], q[0], box[2]) || on(p[1], q[1], box[1]) || on(p[1], q[1], box[3]);
+  const lines = [];
+  for (const ring of file.counties) {
+    let line = null;
+    for (let i = 0; i < ring.length; i++) {
+      const p = ring[i], q = ring[(i + 1) % ring.length];            // including the closing edge
+      if (cut(p, q) || (p[0] === q[0] && p[1] === q[1])) line = null;
+      else if (line) line.push(q);
+      else lines.push(line = [p, q]);
+    }
+  }
+  return lines;
+}
+
+/**
  * The map background for more than one office. `us` is data/us.json; `files` are the
  * data/map files of the offices, for their outlines and (for smaller areas) counties.
  */
 export function mergeBase(area, us, files) {
   const counties = new Map();
   if (area.offices.length <= LARGE) {
-    for (const file of files) for (const ring of file.counties) counties.set(`${ring.length} ${ring[0]}`, ring);
+    for (const file of files) for (const line of countyLines(file)) counties.set(`${line.length} ${line[0]}`, line);
   }
   return {
     area: area.states ? [...area.states].flatMap(code => us.states[code] || []) : files.flatMap(f => f.area),

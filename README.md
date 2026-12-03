@@ -36,8 +36,9 @@ Examples: `?office=GYX&start=2026-02-22&end=2026-02-23&source=both`,
 - Alaska, Hawaii, Guam and Puerto Rico offices can only be searched one at a time.
 - Across time zones, the window starts at midnight in the easternmost zone and ends in the
   westernmost; times are shown in the easternmost.
-- Terrain adjustment is off for areas more than 900 km across, where one elevation effect
-  would not mean anything.
+- Terrain adjustment fits one elevation effect for the whole map. Over many states that figure
+  is a broad average, and can even change sign (one national storm fitted −0.08 in per 100 m),
+  so compare the map with it off.
 - Large searches start with value labels off.
 
 ## How the Map Avoids Clutter
@@ -46,7 +47,10 @@ Space is handed out in order, and nothing is drawn over something placed before 
 you left out and the largest report, then city names, then other dots, then values. In crowded
 places only some dots are drawn (the largest, then the middle value of each small patch), and
 the map says how many. Every report still goes into the shading, hovering, statistics and CSV.
-County lines are dropped on very wide maps, and coastlines and borders are drawn thin.
+County lines are dropped on very wide maps, and coastlines and borders are drawn thin. No
+latitude or longitude lines are drawn: the edges where each office's background was cut to a
+rectangle are left out, and lakes on the Canadian border are painted as water, so the border
+does not run across them. Straight state and national borders on land remain.
 
 Dots have a white edge so they stand out on shading of the same color. Grey means no report is
 near enough to estimate from, which is different from little or no snow. Reports set aside as
@@ -82,9 +86,9 @@ partial are drawn as diamonds.
 - **Terrain adjustment** (off by default) fits inches per 100 m of elevation, together with a
   broad horizontal trend. It is applied only when that figure can be told apart from zero, and
   never extrapolates above the highest report.
-- **Fine detail** uses a grid of about 0.8 km (coarser for large areas) when
-  terrain is applied. It adds terrain shape, not new observations. That grid is always used while
-  reported amounts are kept.
+- **Fine detail** halves the width of the grid's pixels, to about 0.4 km for most offices
+  (coarser for large areas). It works with or without the other options and for any size of
+  area. It sharpens terrain shape and lets fewer reports share a pixel; it adds no observations.
 - **Average miss** predicts each report from the later half of the storm from all the others.
   Lower is better. It scores the smooth surface, before reported amounts are restored, and says
   nothing about places far from any report, such as high summits.
@@ -145,7 +149,7 @@ Reports are requested by your browser from the
 - PNS: `https://mesonet.agron.iastate.edu/cgi-bin/afos/retrieve.py?pil=PNSGYX,PNSBOX&sdate=...&edate=...&limit=9999&fmt=text`
 
 Map backgrounds: NWS county warning area boundaries, US Census Bureau state and county outlines,
-Natural Earth countries, and city names from [GeoNames](https://www.geonames.org/)
+Natural Earth countries and lakes, and city names from [GeoNames](https://www.geonames.org/)
 (CC BY 4.0).
 
 Elevation (only when Terrain adjustment is on) comes from the public
@@ -191,6 +195,7 @@ node --test        # Node 20.3 or newer; no packages to install
 | `data/` | office list, regions and map backgrounds |
 | `tools/build_mapdata.py` | rebuilds the office list and office map backgrounds |
 | `tools/build_regions.py` | rebuilds `data/regions.json` and `data/us.json` |
+| `tools/build_lakes.py` | rebuilds `data/lakes.json`, the lakes on the Canadian border |
 | `tests/` | tests and small sample statements |
 | `.github/workflows/deploy.yml` | tests, builds and deploys the site |
 
@@ -208,6 +213,10 @@ Only needed when NWS boundaries change. `pip install pyshp`, then put these in o
 | `wfo.geojson` | https://mesonet.agron.iastate.edu/geojson/network/WFO.geojson |
 
 Then, with `pip install pyshp shapely`, run `python3 tools/build_regions.py THAT_FOLDER`.
+
+The lakes come from Natural Earth's
+[`ne_10m_lakes.geojson`](https://github.com/nvkelso/natural-earth-vector):
+`python3 tools/build_lakes.py ne_10m_lakes.geojson`.
 
 ---
 

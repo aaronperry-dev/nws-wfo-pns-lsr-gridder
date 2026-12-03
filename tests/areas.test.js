@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
-import { NOT_CONTIGUOUS, areaWindow, inArea, maxDays, mergeBase, officesArea, regionArea, widthKm } from "../js/areas.js";
+import { countyLines, NOT_CONTIGUOUS, areaWindow, inArea, maxDays, mergeBase, officesArea, regionArea, widthKm } from "../js/areas.js";
 import { clearCache, fetchLsr, fetchPns, limits, lsrUrl, pnsUrl } from "../js/archive.js";
 
 const read = path => JSON.parse(readFileSync(new URL(`../${path}`, import.meta.url)));
@@ -156,4 +156,17 @@ test("each statement is read in its own office's time zone", async () => {
   assert.deepEqual(got.products.map(p => p.office).sort(), ["GYX", "LOT"]);
   const times = got.reports.map(r => new Date(r.time).toISOString().slice(11, 16)).sort();
   assert.deepEqual(times, ["12:00", "13:00"]);
+});
+
+test("county outlines lose the edges where their file was cut to a rectangle", () => {
+  // one county cut by the east side (x = 10) and one wholly inside
+  const file = {
+    states: [[[0, 0], [10, 0], [10, 10], [0, 10], [0, 0]]],
+    counties: [[[7, 2], [10, 2], [10, 5], [7, 5], [7, 2]], [[2, 2], [4, 2], [4, 4], [2, 4], [2, 2]]],
+    foreign: [],
+  };
+  const lines = countyLines(file);
+  const edges = lines.flatMap(line => line.slice(1).map((q, i) => [line[i], q]));
+  assert.ok(!edges.some(([p, q]) => p[0] === 10 && q[0] === 10), "no edge along the cut");
+  assert.equal(edges.length, 7);
 });

@@ -169,3 +169,13 @@ test("with reported amounts kept, each report's pixel shows what was reported", 
   }
   assert.ok(far > 10, `only ${far} places checked`);
 });
+
+test("fine detail halves the pixel width whether or not amounts are kept", () => {
+  const stations = Array.from({ length: 40 }, (_, i) => ({ x: (i * 37) % 900, y: (i * 53) % 600, z: 0, v: i % 9 }));
+  const options = { wide: 900, tall: 600, method: "kriging", smooth: "standard" };
+  for (const keep of [false, true]) {
+    const usual = buildField(stations, { ...options, keep }), fine = buildField(stations, { ...options, keep, fine: true });
+    assert.equal(fine.cell, 900 / 1440);
+    assert.ok(fine.cell <= usual.cell / 2 + 1e-9);
+  }
+});

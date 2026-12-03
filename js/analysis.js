@@ -423,14 +423,14 @@ function computeField(stations, options) {
     }
   }
   const keep = Boolean(options.keep) && stations.length > 0;
-  if (!trend && !keep) {
+  if (!trend && !keep && !options.fine) {
     for (let i = 0; i < grid.length; i++) if (grid[i] < 0) grid[i] = 0;
     return { grid, sd, ...base, trend: fitted, applied, kept: 0 };
   }
 
-  // add the elevation term back, on a finer grid if asked; keeping reports always uses the
-  // finer grid, so that fewer of them share a pixel
-  const out = options.fine || keep ? shape(Math.max(0.8, wide / 720)) : base;
+  // add the elevation term back on the output grid: pixels half as wide for fine detail,
+  // and otherwise a finer grid when keeping reports, so that fewer of them share a pixel
+  const out = options.fine ? shape(Math.max(0.4, wide / 1440)) : keep ? shape(Math.max(0.8, wide / 720)) : base;
   const field = new Float32Array(out.nx * out.ny).fill(NaN), spread = sd && new Float32Array(out.nx * out.ny).fill(NaN);
   const ratio = out.cell / base.cell;
   for (let j = 0; j < out.ny; j++) {

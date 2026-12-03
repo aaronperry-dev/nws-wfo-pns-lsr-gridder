@@ -57,14 +57,14 @@ export function stationsFor(office, points, extent, used, terrain) {
   });
 }
 
-function outline(ctx, f, rings) {
+function outline(ctx, f, rings, closed = true) {
   ctx.beginPath();
   for (const ring of rings) {
     ring.forEach(([lon, lat], i) => {
       const [x, y] = f.raw(lon, lat);
       if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
     });
-    ctx.closePath();
+    if (closed) ctx.closePath();
   }
 }
 
@@ -201,6 +201,10 @@ export function drawMap(canvas, options) {
   ctx.beginPath(); ctx.rect(0, HEAD, W, f.height); ctx.clip();
   ctx.fillStyle = "#cfe2f3"; ctx.fillRect(0, HEAD, W, f.height);
   outline(ctx, f, base.foreign); ctx.fillStyle = "#e6e6e3"; ctx.fill("evenodd");
+  ctx.strokeStyle = "#00000055"; ctx.lineWidth = 0.7; ctx.stroke();
+  // lakes go over foreign land and its borders: the border across open water is not drawn
+  ctx.fillStyle = "#cfe2f3";
+  for (const lake of base.lakes || []) { outline(ctx, f, lake); ctx.fill("evenodd"); }
   outline(ctx, f, base.states); ctx.fillStyle = "#efefec"; ctx.fill("evenodd");
   outline(ctx, f, base.area); ctx.fillStyle = "#fbfbf8"; ctx.fill("evenodd");
 
@@ -257,9 +261,9 @@ export function drawMap(canvas, options) {
   // on very wide maps counties would be a grey mesh and heavy borders would hide the shading
   const broad = f.wide > 2000;
   if (f.wide <= 1200) {
-    outline(ctx, f, base.counties); ctx.strokeStyle = "#00000030"; ctx.lineWidth = 0.7; ctx.stroke();
+    // open lines: closing them would put back the straight edges taken out of them
+    outline(ctx, f, base.counties, false); ctx.strokeStyle = "#00000030"; ctx.lineWidth = 0.7; ctx.stroke();
   }
-  outline(ctx, f, base.foreign); ctx.strokeStyle = "#00000055"; ctx.lineWidth = 0.7; ctx.stroke();
   // thin enough that a ragged coastline stays a line, not a black band
   coast(ctx, f, base.states, "#333", broad ? 0.6 : 0.8);
   coast(ctx, f, base.area, "#000", broad ? 0.8 : 1);

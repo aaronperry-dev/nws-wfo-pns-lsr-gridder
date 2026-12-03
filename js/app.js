@@ -559,10 +559,13 @@ function hover(event) {
 }
 
 let tapped = null;
+let takeBack = null;             // undoes what the last mouse click did to a report
 function click(event) {
   if (controls.wasDrag() || !view) return;
-  const at = probe($("map"), view, event);
   const touch = event.pointerType === "touch";
+  if (!touch && event.detail > 1) { takeBack?.(); takeBack = null; return; }   // a double-click only zooms
+  takeBack = null;
+  const at = probe($("map"), view, event);
   // a first tap on a touch screen only shows the details
   if (!at.best || !at.best.shown || at.best.p.early || (touch && tapped !== at.best.p.key)) {
     tapped = at.best ? at.best.p.key : null;
@@ -570,9 +573,13 @@ function click(event) {
     return;
   }
   const set = leftOut(), key = at.best.p.key;
-  set.has(key) ? set.delete(key) : set.add(key);
+  const flip = () => { set.has(key) ? set.delete(key) : set.add(key); render(); };
   tapped = null;
-  render();
+  if (touch) return flip();
+  // wait a moment, as this may be the first half of a double-click
+  let done = false;
+  const wait = setTimeout(() => { done = true; flip(); }, 300);
+  takeBack = () => (done ? flip() : clearTimeout(wait));
 }
 
 // ------------------------------------------------------------ saving

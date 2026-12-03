@@ -58,7 +58,9 @@ tr.early td { color: var(--dim); font-style: italic; }
 .mapwrap { position: relative; }
 canvas { display: block; width: 100%; height: auto; border: 1px solid var(--line); background: #fff;
   touch-action: pan-x pan-y; }
-#map.zoomed { touch-action: none; cursor: grab; }
+#map { user-select: none; -webkit-user-select: none; }
+#map.movable { cursor: grab; }
+#map.zoomed { touch-action: none; }
 #map.dragging { cursor: grabbing; }
 .zoombar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
 .zoombar button { min-width: 36px; }

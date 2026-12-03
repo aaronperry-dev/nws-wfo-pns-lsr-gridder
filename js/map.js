@@ -2,7 +2,7 @@
 import { shade, legend, RAMPS, FLOOR } from "./grid.js";
 import { buildField } from "./analysis.js";
 import { showAmount } from "./reports.js";
-import { windowOf } from "./viewport.js";
+import { reachOf, windowOf } from "./viewport.js";
 
 export const CREDIT = "Data compiled and map created by Aaron Perry (aaronperry-dev.github.io)";
 const W = 900, HEAD = 54, FOOT = 62;
@@ -44,7 +44,7 @@ function frame(office, points, extent, lonOf) {
  * positions change; `wide` becomes the width in view, which sets line weights and counties.
  */
 function magnify(f, { k, x0, y0 }) {
-  if (k === 1) return f;
+  if (k === 1 && !x0 && !y0) return f;
   const move = ([x, y]) => [(x - x0 * f.scale) * k, HEAD + (y - HEAD - y0 * f.scale) * k];
   return { ...f, scale: f.scale * k, wide: f.wide / k,
            px: (lon, lat) => move(f.px(lon, lat)), raw: (lon, lat) => move(f.raw(lon, lat)) };
@@ -235,6 +235,7 @@ export function drawMap(canvas, options) {
   const ctx = canvas.getContext("2d");
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   const steps = RAMPS[ramp];
+  f.reach = reachOf(f, base, !options.shading ? null : options.clip || !base.states.length ? "area" : "all");
   const window_ = windowOf(f, options.zoom), g = magnify(f, window_);
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, W, total);

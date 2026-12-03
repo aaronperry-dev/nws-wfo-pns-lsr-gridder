@@ -2,27 +2,75 @@
 // which part of it is drawn, so nothing about the values changes.
 //
 // A "zoom" is {k, lon, lat} (magnification and centre), or null for the full map. A "window"
-// is the same thing in a map frame's kilometres: {k, x0, y0}, its top left corner.
+// is the same thing in a map frame's kilometres: {k, x0, y0}, its top left corner. A frame's
+// `reach` ([left, top, right, bottom] km) is how far a window may be moved.
 
 const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
 
 /** The closest zoom: about 40 km across, between 8 and 64 times. */
 export const maxZoom = f => clamp(f.wide / 40, 8, 64);
 
-/** A window kept inside the full map. */
-function inside(f, k, x0, y0) {
-  return { k, x0: clamp(x0, 0, f.wide - f.wide / k), y0: clamp(y0, 0, f.tall - f.tall / k) };
+const CUT = 2;           // km kept clear of where the outlines were cut off
+const boxes = new WeakMap();
+
+/** [west, south, east, north] around a layer's rings. */
+function boxOf(rings) {
+  let box = boxes.get(rings);
+  if (box) return box;
+  box = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const ring of rings) {
+    for (const [x, y] of ring) {
+      box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y);
+      box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y);
+    }
+  }
+  boxes.set(rings, box);
+  return box;
 }
 
+/**
+ * How far the map may be moved: as far as its outlines go, so that no false coast or cut edge
+ * comes into view. `shading` is null when off, "area" when it stops at the selected area and
+ * "all" when it fills the frame. Shading that stops at the frame's own edge would show there
+ * as a straight line, so then the map stays inside the frame.
+ */
+export function reachOf(f, base, shading) {
+  const full = [0, 0, f.wide, f.tall];
+  if (shading) {
+    if (shading !== "area") return full;
+    const [w, s, e, n] = boxOf(base.area), [west, south, east, north] = f.box;
+    if (w < west || s < south || e > east || n > north) return full;
+  }
+  const a = boxOf(base.states), b = boxOf(base.foreign);
+  const [left, top] = f.km(Math.min(a[0], b[0]), Math.max(a[3], b[3]));
+  const [right, bottom] = f.km(Math.max(a[2], b[2]), Math.min(a[1], b[1]));
+  return [Math.min(0, left + CUT), Math.min(0, top + CUT),
+          Math.max(f.wide, right - CUT), Math.max(f.tall, bottom - CUT)];
+}
+
+/** A window kept within reach, with its middle never leaving the full map. */
+function inside(f, k, x0, y0) {
+  const wide = f.wide / k, tall = f.tall / k;
+  const [left, top, right, bottom] = f.reach || [0, 0, f.wide, f.tall];
+  return {
+    k,
+    x0: clamp(x0, Math.max(left, -wide / 2), Math.min(right, f.wide + wide / 2) - wide),
+    y0: clamp(y0, Math.max(top, -tall / 2), Math.min(bottom, f.tall + tall / 2) - tall),
+  };
+}
+
+/** Whether a window shows exactly the full map. */
+export const atHome = ({ k, x0, y0 }) => k < 1.001 && Math.abs(x0) < 0.01 && Math.abs(y0) < 0.01;
+
 export function windowOf(f, zoom) {
-  const k = zoom ? clamp(zoom.k, 1, maxZoom(f)) : 1;
-  if (k === 1) return { k: 1, x0: 0, y0: 0 };
-  const [x, y] = f.km(zoom.lon, zoom.lat);
+  if (!zoom) return { k: 1, x0: 0, y0: 0 };
+  const k = clamp(zoom.k, 1, maxZoom(f)), [x, y] = f.km(zoom.lon, zoom.lat);
   return inside(f, k, x - f.wide / k / 2, y - f.tall / k / 2);
 }
 
-export function zoomOf(f, { k, x0, y0 }) {
-  if (k < 1.001) return null;
+export function zoomOf(f, window) {
+  if (atHome(window)) return null;
+  const { k, x0, y0 } = window;
   const [lon, lat] = f.lonlat(x0 + f.wide / k / 2, y0 + f.tall / k / 2);
   return { k, lon, lat };
 }
@@ -38,7 +86,7 @@ export function moveWindow(f, window, { factor = 1, x = 0, y = 0, dx = 0, dy = 0
 }
 
 /**
- * Wires dragging, pinching, Ctrl or ⌘ + scrolling, keys and buttons to the map canvas.
+ * Wires dragging, pinching, scrolling, double-clicking, keys and buttons to the map canvas.
  * `view()` is what drawMap last returned; `show(zoom)` redraws the map at a zoom. While a
  * gesture is under way the last picture is moved about, and the map is redrawn when it ends.
  */
@@ -46,16 +94,26 @@ export function zoomControls(canvas, { view, show, zoomIn, zoomOut, reset }) {
   let pending = null;          // {at: view, from, to, picture} while a gesture is under way
   let timer = 0;
   const pointers = new Map();
-  let start = null, dragging = false, dragged = false;
+  let start = null, dragging = false, dragged = false, finger = false;
+  let scrolled = -Infinity;    // when the page last scrolled
 
   const current = () => pending?.to ?? view()?.window;
   const zoomed = () => (current()?.k ?? 1) > 1;
+  /** Whether dragging has anywhere to take the map. */
+  function movable() {
+    const at = view();
+    if (!at) return false;
+    const { wide, tall, reach } = at.f;
+    return zoomed() || Boolean(reach) && (reach[0] < 0 || reach[1] < 0 || reach[2] > wide || reach[3] > tall);
+  }
 
   function refresh() {
     const now = current(), at = view();
-    zoomOut.disabled = reset.disabled = !now || now.k <= 1;
+    zoomOut.disabled = !now || now.k <= 1;
+    reset.disabled = !now || atHome(now);
     zoomIn.disabled = !now || now.k >= maxZoom(at.f) - 1e-6;
     canvas.classList.toggle("zoomed", zoomed());
+    canvas.classList.toggle("movable", movable());
     canvas.classList.toggle("dragging", dragging);
   }
 
@@ -99,9 +157,10 @@ export function zoomControls(canvas, { view, show, zoomIn, zoomOut, reset }) {
   function commit() {
     clearTimeout(timer);
     if (!pending) return;
-    const { at, to } = pending;
+    const { at, from, to } = pending;
     pending = null;
-    show(zoomOf(at.f, to));
+    // zooming all the way out goes back to the full map, not beside it
+    show(to.k < 1.001 && from.k >= 1.001 ? null : zoomOf(at.f, to));
   }
 
   /** Forgets a gesture's picture because the map has been drawn afresh. */
@@ -121,6 +180,7 @@ export function zoomControls(canvas, { view, show, zoomIn, zoomOut, reset }) {
   const full = () => { drawn(); show(null); };
 
   canvas.addEventListener("pointerdown", event => {
+    finger = event.pointerType === "touch";
     pointers.delete(event.pointerId);                        // in case its release was missed
     if (!pointers.size) dragged = dragging = false;
     if (!view() || (event.pointerType === "mouse" && event.button !== 0)) return;
@@ -148,7 +208,8 @@ export function zoomControls(canvas, { view, show, zoomIn, zoomOut, reset }) {
     if (!dragging) {
       if (Math.hypot(now.cx - start.cx, now.cy - start.cy) < 6) return;      // a wobble is still a click
       dragged = true;
-      if (!zoomed()) return;                    // the full map has nowhere to go
+      // one finger on the full map is left to scroll the page; two move the map
+      if (event.pointerType === "touch" ? !zoomed() : !movable()) return;
       dragging = true;
       last = start;
       canvas.setPointerCapture(event.pointerId);
@@ -170,15 +231,32 @@ export function zoomControls(canvas, { view, show, zoomIn, zoomOut, reset }) {
     if (event.cancelable && (event.touches.length > 1 || zoomed())) event.preventDefault();
   }, { passive: false });
 
-  // plain scrolling still scrolls the page; a trackpad pinch arrives as Ctrl + scroll
+  // Scrolling over the map zooms it; a trackpad pinch arrives as Ctrl + scroll. The page still
+  // scrolls over the title and legend, when the map is as far out as it goes, and when a page
+  // scroll already under way brings the map beneath the pointer.
+  addEventListener("scroll", () => { scrolled = performance.now(); }, { passive: true });
   canvas.addEventListener("wheel", event => {
-    if (!view() || !(event.ctrlKey || event.metaKey)) return;
+    const delta = event.deltaY * (event.deltaMode === 1 ? 16 : 1);
+    if (!view() || !delta) return;
+    const pinch = event.ctrlKey || event.metaKey, at = place(event);
+    if (!pinch && !pending) {
+      if (performance.now() - scrolled < 200) return;
+      if (delta > 0 && !zoomed()) return;
+      if (at.y < 0 || at.y > view().f.height) return;
+    }
     event.preventDefault();
-    const at = place(event), turn = clamp(event.deltaY * (event.deltaMode === 1 ? 16 : 1), -40, 40);
-    preview({ factor: Math.exp(-turn / 100), x: at.x, y: clamp(at.y, 0, view().f.height) });
+    const turn = pinch ? clamp(delta, -40, 40) / 100 : clamp(delta, -100, 100) / 250;
+    preview({ factor: Math.exp(-turn), x: at.x, y: clamp(at.y, 0, view().f.height) });
     clearTimeout(timer);
     timer = setTimeout(commit, 180);
   }, { passive: false });
+
+  canvas.addEventListener("mousedown", event => { if (event.detail > 1) event.preventDefault(); });
+  canvas.addEventListener("dblclick", event => {
+    if (!view() || finger) return;              // taps are for report details
+    const at = place(event);
+    if (at.y >= 0 && at.y <= view().f.height) step(2, at.x, at.y);
+  });
 
   canvas.addEventListener("keydown", event => {
     if (!view() || event.ctrlKey || event.metaKey || event.altKey) return;

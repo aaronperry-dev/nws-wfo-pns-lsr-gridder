@@ -58,13 +58,20 @@ partial are drawn as diamonds.
 
 ## Zooming and Panning
 
-- Zoom with the **+** and **−** buttons, a pinch, or Ctrl or ⌘ + scroll. Plain scrolling still
-  scrolls the page. Once zoomed, drag to move. **Reset Zoom** returns to the full map. With the
-  map focused, `+`, `-`, `0` and the arrow keys do the same.
+- The map responds as soon as it appears: scroll or double-click to zoom in, and drag to move.
+  The **+** and **−** buttons and a pinch also zoom. **Reset Zoom** returns to the full map.
+  With the map focused, `+`, `-` and `0` zoom, and once zoomed the arrow keys move.
+- The page still scrolls over the map's title and legend, and when you scroll down over a map
+  that is already zoomed all the way out. A report dot is left out about a third of a second
+  after a click, so that a double-click can zoom without leaving it out.
+- On a touch screen, one finger scrolls the page until you zoom; two fingers move and zoom.
 - The title and legend stay put. Zooming never changes a value: the analysis always covers the
   full map. More dots, values and towns appear as there is room for them.
 - **Save PNG** saves the view shown, in the same layout and size.
 - A new search, or changing **View**, resets the zoom. The full map is as far out as it goes.
+- The map moves only as far as its outlines reach. It stays inside the starting frame when
+  shading would otherwise end in a straight edge there: with **Shade selected area only** off,
+  or when part of the area lies outside the frame (as can happen with **All reports**).
 - Close in, shading shows as its grid's square pixels, and coastlines and county lines look
   angular, because they were simplified for viewing the full map.
 

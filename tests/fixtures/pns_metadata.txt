@@ -1,0 +1,27 @@
+007 
+NOUS41 KGYX 231742
+PNSGYX
+MEZ018-NHZ001-240542-
+
+Public Information Statement
+National Weather Service Gray ME
+1242 PM EST Mon Feb 23 2026
+
+...SNOWFALL REPORTS...
+
+Location                     Amount    Time/Date       Provider
+
+...Maine...
+
+...York County...
+Kennebunk 1.8 WNW            1.0 in    0700 AM 02/23   COCORAHS
+
+**METADATA**
+:2/23/2026,0700 AM, ME, York, Kennebunk 1.8 WNW, , , 43.3932, -70.5806, SNOW_24, 1, Inch, COCORAHS, 24 hour snowfall,
+:2/23/2026,0747 AM, NH, Strafford, Durham, , , 43.1283, -70.93, SNOW, 2.0, Inch, null, Storm total snowfall,
+:1/27/2026,  700 AM, OH, Ashtabula, South Madison, 3, E, 41.72600, -80.99100, SNOW_D, 19.0, Inch, Trained Spotter, Snow on Ground,
+:2/23/2026,0800 AM, ME, York, York, , , 43.1426, -70.6457, RAIN_24, T, Inch, COOP, 24 hour rainfall,
+:2/23/2026,0800 AM, ME, York, York, , , 43.1426, -70.6457, FREEZING_RAIN, 0.25, Inch, COOP, Ice,
+:2/23/2026,0800 AM, ME, York, York, , , 43.1426, -70.6457, PKGUST, 45, MPH, ASOS, Peak gust,
+
+$$

@@ -1,0 +1,25 @@
+081 
+NOUS43 KOAX 242255
+PNSOAX
+
+Public Information Statement
+National Weather Service Omaha/Valley NE
+455 PM CST Sat Jan 24 2026
+
+...SNOWFALL REPORTS...
+
+Location                     Amount    Time/Date       Lat/Lon
+
+...Iowa...
+
+...Fremont County...
+3 WSW Sidney                 0.3 in    0700 AM 01/24   40.72N/95.70W
+
+...Harrison County...
+Logan 0.8 WNW                  T       0700 AM 01/24   41.65N/95.81W/1029
+
+...MINIMUM WIND CHILL REPORTS...
+
+Location                     WC Temp.  Time/Date       Lat/Lon
+
+Saranac                      -32 F     1200 AM 01/24   44.71N/73.67W

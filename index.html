@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NWS PNS and LSR Report Gridder</title>
+  <meta name="description" content="Pick an NWS forecast office and storm dates, then map and grid its public information statement and local storm report totals.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://mesonet.agron.iastate.edu; img-src 'self' data: blob:; base-uri 'none'; form-action 'self'">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2308519c'/%3E%3Ccircle cx='8' cy='8' r='3.5' fill='%23ffff96'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <h1>NWS PNS and LSR Report Gridder</h1>
+    <p>Storm totals reported by a forecast office, mapped and gridded.</p>
+  </header>
+
+  <main>
+    <form id="query" class="panel">
+      <label class="wide">Forecast office
+        <select id="office" required></select>
+      </label>
+      <label>Storm start date
+        <input type="date" id="start" required min="2003-01-01">
+      </label>
+      <label><span>End date <span class="hint">(optional)</span></span>
+        <input type="date" id="end" min="2003-01-01">
+      </label>
+      <label>Reports
+        <select id="source">
+          <option value="both">PNS and LSR combined</option>
+          <option value="pns">PNS only</option>
+          <option value="lsr">LSR only</option>
+        </select>
+      </label>
+      <label class="check">
+        <input type="checkbox" id="morning" checked>
+        Include reports through noon the next day
+      </label>
+      <div class="actions">
+        <button type="submit" class="primary" id="go">Get reports</button>
+        <button type="button" id="example">Try an example</button>
+      </div>
+    </form>
+
+    <div id="status" class="status" role="status" aria-live="polite"></div>
+
+    <section id="results" hidden>
+      <div class="toolbar">
+        <div id="elements" class="set" role="group" aria-label="What to map"></div>
+        <label>View
+          <select id="extent">
+            <option value="area">Forecast area</option>
+            <option value="reports">All reports</option>
+          </select>
+        </label>
+        <label>Smoothing
+          <select id="smooth">
+            <option>Local</option>
+            <option selected>Standard</option>
+            <option>Broad</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" id="shading" checked>Shading</label>
+        <label class="check"><input type="checkbox" id="values" checked>Values</label>
+        <label class="check"><input type="checkbox" id="clip" checked>Shade forecast area only</label>
+        <button type="button" id="png">Save PNG</button>
+        <button type="button" id="csv">Download CSV</button>
+        <button type="button" id="restore" hidden></button>
+      </div>
+      <fieldset class="observers"><legend>Observers (number of reports)</legend><div id="groups" class="set"></div></fieldset>
+
+      <div class="layout">
+        <div>
+          <div class="mapwrap">
+            <canvas id="map" role="img" aria-label="Gridded map of reports"></canvas>
+            <div id="tip" class="tip" hidden></div>
+          </div>
+          <p class="note">Hover or tap a dot for details. Click a dot to leave a suspect report out of the
+            shading, and click it again to put it back. Shading is interpolated between reports and does
+            not account for terrain.</p>
+        </div>
+        <aside>
+          <dl id="stats" class="stats"></dl>
+          <h2>Statements checked</h2>
+          <ul id="products" class="products"></ul>
+        </aside>
+      </div>
+
+      <div class="reports">
+        <h2>Reports on the map</h2>
+        <div class="scroll"><table id="table"></table></div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p>Data compiled and map created by Aaron Perry
+      (<a href="https://aaronperry-dev.github.io">aaronperry-dev.github.io</a>).
+      Reports from NWS products archived by the
+      <a href="https://mesonet.agron.iastate.edu/wx/afos/list.phtml">Iowa Environmental Mesonet</a>.
+      Boundaries: NWS, US Census Bureau and Natural Earth. City names: GeoNames (CC BY 4.0).</p>
+    <p>Unofficial. Not an NWS product. Check the original statements before relying on a value.</p>
+  </footer>
+  <noscript><p class="status">This page needs JavaScript.</p></noscript>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

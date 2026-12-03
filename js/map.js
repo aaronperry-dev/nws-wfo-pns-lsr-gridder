@@ -1,0 +1,209 @@
+// Draws the gridded report map on a canvas. No map service or library.
+import { analyze, shade, legend, RAMPS, FLOOR, SMOOTH } from "./grid.js";
+import { showAmount } from "./reports.js";
+
+export const CREDIT = "Data compiled and map created by Aaron Perry (aaronperry-dev.github.io)";
+const W = 900, HEAD = 54, FOOT = 62;
+
+function frame(office, points, extent, lonOf) {
+  let [west, south, east, north] = office.bounds;
+  west -= 0.15; east += 0.15; south -= 0.1; north += 0.1;
+  if (extent === "reports" && points.length) {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const p of points) {
+      const x = lonOf(p.lon);
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+      minY = Math.min(minY, p.lat); maxY = Math.max(maxY, p.lat);
+    }
+    west = minX - 0.35; east = maxX + 0.35; south = minY - 0.25; north = maxY + 0.25;
+  }
+  const midLon = (west + east) / 2, midLat = (south + north) / 2;
+  const kx = 111.32 * Math.cos((midLat * Math.PI) / 180), ky = 111.1;
+  let wide = Math.max((east - west) * kx, 150), tall = Math.max((north - south) * ky, 150);
+  const height = Math.round(Math.min(960, Math.max(480, (W * tall) / wide)));
+  const scale = Math.min(W / wide, height / tall);          // pixels per km
+  wide = W / scale; tall = height / scale;
+  west = midLon - wide / kx / 2; north = midLat + tall / ky / 2;
+  return {
+    height, wide, tall, scale,
+    km: (lon, lat) => [(lonOf(lon) - west) * kx, (north - lat) * ky],
+    px: (lon, lat) => [(lonOf(lon) - west) * kx * scale, HEAD + (north - lat) * ky * scale],
+    // basemap rings are already in the office's longitude convention
+    raw: (lon, lat) => [(lon - west) * kx * scale, HEAD + (north - lat) * ky * scale],
+  };
+}
+
+function outline(ctx, f, rings) {
+  ctx.beginPath();
+  for (const ring of rings) {
+    ring.forEach(([lon, lat], i) => {
+      const [x, y] = f.raw(lon, lat);
+      if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+    });
+    ctx.closePath();
+  }
+}
+
+function halo(ctx, text, x, y, fill = "#000") {
+  ctx.lineWidth = 3; ctx.strokeStyle = "#ffffffe0"; ctx.lineJoin = "round";
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = fill;
+  ctx.fillText(text, x, y);
+}
+
+function fit(ctx, text, width) {
+  if (ctx.measureText(text).width <= width) return text;
+  while (text.length > 1 && ctx.measureText(text + "…").width > width) text = text.slice(0, -1);
+  return text + "…";
+}
+
+/**
+ * options: {office, base, points, excluded:Set, ramp, title, period, sourceLine,
+ *           extent, smooth, shading, values, clip}. Returns what hovering needs.
+ */
+export function drawMap(canvas, options) {
+  const { office, base, points, excluded, ramp } = options;
+  const lonOf = lon => (office.wrap && lon > 0 ? lon - 360 : lon);
+  const used = points.filter(p => !excluded.has(p.key));
+  const f = frame(office, points, options.extent, lonOf), total = HEAD + f.height + FOOT;
+  const ratio = 2;                                   // sharp on screen and in the saved image
+  canvas.width = W * ratio;
+  canvas.height = total * ratio;
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  const steps = RAMPS[ramp], floor = FLOOR[ramp];
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, W, total);
+
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, HEAD, W, f.height); ctx.clip();
+  ctx.fillStyle = "#cfe2f3"; ctx.fillRect(0, HEAD, W, f.height);
+  outline(ctx, f, base.foreign); ctx.fillStyle = "#e6e6e3"; ctx.fill("evenodd");
+  outline(ctx, f, base.states); ctx.fillStyle = "#efefec"; ctx.fill("evenodd");
+  outline(ctx, f, base.area); ctx.fillStyle = "#fbfbf8"; ctx.fill("evenodd");
+
+  const cell = Math.max(1.5, f.wide / 360), nx = Math.ceil(f.wide / cell), ny = Math.ceil(f.tall / cell);
+  const [length, radius] = SMOOTH[options.smooth];
+  const stations = used.map(p => {
+    const [x, y] = f.km(p.lon, p.lat);
+    return { x, y, v: p.value };
+  });
+  const grid = stations.length ? analyze(stations, { nx, ny, x0: 0, y0: 0, cell, length, radius }) : null;
+  if (grid && options.shading) {
+    ctx.save();
+    outline(ctx, f, options.clip || !base.states.length ? base.area : base.states);
+    ctx.clip("evenodd");
+    const size = cell * f.scale;
+    for (let j = 0; j < ny; j++) {
+      for (let i = 0; i < nx; i++) {
+        const color = shade(grid[j * nx + i], steps, floor);
+        if (color) { ctx.fillStyle = color; ctx.fillRect(i * size, HEAD + j * size, size + 0.6, size + 0.6); }
+      }
+    }
+    ctx.restore();
+  }
+  outline(ctx, f, base.counties); ctx.strokeStyle = "#00000030"; ctx.lineWidth = 0.7; ctx.stroke();
+  outline(ctx, f, base.foreign); ctx.strokeStyle = "#00000055"; ctx.stroke();
+  outline(ctx, f, base.states); ctx.strokeStyle = "#333"; ctx.lineWidth = 1.1; ctx.stroke();
+  outline(ctx, f, base.area); ctx.strokeStyle = "#000"; ctx.lineWidth = 1.8; ctx.stroke();
+
+  // city names, largest first, skipping any that would collide
+  ctx.font = "12px system-ui,sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  const taken = [];
+  const free = box => !taken.some(t => box[0] < t[2] && box[2] > t[0] && box[1] < t[3] && box[3] > t[1]);
+  let named = 0;
+  for (const [name, lat, lon] of base.cities) {
+    if (named >= 22) break;
+    const [x, y] = f.raw(lon, lat);
+    const box = [x - 3, y - 3, x + 6 + ctx.measureText(name).width, y + 15];
+    if (x < 4 || y < HEAD + 4 || box[2] > W - 4 || box[3] > HEAD + f.height - 4) continue;
+    if (!free([box[0] - 26, box[1] - 18, box[2] + 26, box[3] + 18])) continue;
+    taken.push(box);
+    named++;
+    ctx.fillStyle = "#222"; ctx.fillRect(x - 2, y - 2, 4, 4);
+    halo(ctx, name, x + 5, y + 8, "#333");
+  }
+
+  const dots = [];
+  const radiusPx = points.length > 600 ? 2.8 : 3.6;
+  ctx.font = "bold 11px system-ui,sans-serif";
+  // largest first, so crowded labels keep the larger amounts
+  for (const p of [...points].sort((a, b) => b.value - a.value)) {
+    const [x, y] = f.px(p.lon, p.lat);
+    if (x < 0 || x > W || y < HEAD || y > HEAD + f.height) continue;
+    const out = excluded.has(p.key);
+    dots.push({ x, y, p, out });
+    if (out) {
+      ctx.strokeStyle = "#555"; ctx.lineWidth = 1.5; ctx.beginPath();
+      ctx.moveTo(x - 4, y - 4); ctx.lineTo(x + 4, y + 4); ctx.moveTo(x + 4, y - 4); ctx.lineTo(x - 4, y + 4);
+      ctx.stroke();
+      continue;
+    }
+    ctx.beginPath(); ctx.arc(x, y, radiusPx, 0, 7);
+    ctx.fillStyle = p.value > 0 ? shade(p.value, steps, 0) : "#fff"; ctx.fill();
+    ctx.strokeStyle = "#111"; ctx.lineWidth = 0.9; ctx.stroke();
+    if (!options.values) continue;
+    const text = showAmount(p.value), wide = ctx.measureText(text).width;
+    for (const [dx, dy] of [[5, -7], [5, 8], [-5 - wide, -7], [-5 - wide, 8]]) {
+      const box = [x + dx, y + dy - 6, x + dx + wide, y + dy + 5];
+      if (!free(box)) continue;
+      taken.push(box);
+      halo(ctx, text, x + dx, y + dy);
+      break;
+    }
+  }
+  ctx.restore();
+  ctx.strokeStyle = "#222"; ctx.lineWidth = 1; ctx.strokeRect(0.5, HEAD + 0.5, W - 1, f.height - 1);
+
+  ctx.textBaseline = "alphabetic";
+  const count = `${used.length} location${used.length === 1 ? "" : "s"}`;
+  const note = "Unofficial · shading is an estimate";
+  ctx.font = "13px system-ui,sans-serif";
+  const reserved = ctx.measureText(note).width + 30;
+  ctx.fillStyle = "#111"; ctx.font = "bold 20px system-ui,sans-serif";
+  ctx.fillText(fit(ctx, options.title, W - reserved - 12), 12, 26);
+  ctx.font = "13px system-ui,sans-serif";
+  ctx.fillText(fit(ctx, options.period, W - reserved - 12), 12, 45);
+  ctx.textAlign = "right";
+  ctx.fillText(count, W - 12, 26);
+  ctx.fillStyle = "#555"; ctx.fillText(note, W - 12, 45);
+  ctx.textAlign = "left";
+
+  const items = legend(ramp), top = HEAD + f.height + 8, step = 34;
+  ctx.font = "10px system-ui,sans-serif";
+  items.forEach(([label, color], i) => {
+    const x = 12 + i * step;
+    ctx.fillStyle = color; ctx.fillRect(x, top, step, 13);
+    ctx.fillStyle = "#111"; ctx.fillText(label, x, top + 25);
+  });
+  ctx.strokeStyle = "#0006"; ctx.strokeRect(12, top, items.length * step, 13);
+  ctx.font = "11px system-ui,sans-serif";
+  ctx.fillStyle = "#111"; ctx.fillText("inches", 20 + items.length * step, top + 11);
+  ctx.fillText(CREDIT, 12, top + 46);
+  ctx.textAlign = "right"; ctx.fillStyle = "#555";
+  ctx.fillText(options.sourceLine, W - 12, top + 46);
+  ctx.textAlign = "left";
+
+  return { f, dots, grid, nx, ny, cell, total, width: W, head: HEAD, ramp };
+}
+
+/** Pointer position on the map: nearest dot and the estimate under the pointer. */
+export function probe(canvas, view, event) {
+  const r = canvas.getBoundingClientRect();
+  const x = ((event.clientX - r.left) * view.width) / r.width;
+  const y = ((event.clientY - r.top) * view.total) / r.height;
+  const limit = 9 * Math.max(1, view.width / r.width);
+  let best = null, dist = limit * limit;
+  for (const d of view.dots) {
+    const k = (d.x - x) ** 2 + (d.y - y) ** 2;
+    if (k < dist) { best = d; dist = k; }
+  }
+  let estimate = null;
+  const { f, grid, nx, ny, cell, head } = view;
+  if (grid && y >= head && y < head + f.height) {
+    const i = Math.floor(x / f.scale / cell), j = Math.floor((y - head) / f.scale / cell);
+    const v = i >= 0 && i < nx && j >= 0 && j < ny ? grid[j * nx + i] : NaN;
+    if (!Number.isNaN(v)) estimate = v;
+  }
+  return { best, estimate, left: event.clientX - r.left, top: event.clientY - r.top, width: r.width };
+}

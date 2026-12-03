@@ -1,0 +1,6 @@
+{
+  "name": "nws-wfo-pns-lsr-gridder",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test", "serve": "python3 -m http.server 8000" }
+}

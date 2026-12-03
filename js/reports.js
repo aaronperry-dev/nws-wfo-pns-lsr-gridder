@@ -1,0 +1,343 @@
+// Reading PNS statements and LSR features into one kind of report, and combining them.
+// Pure functions: no page and no network, so they run under `node --test` as well.
+
+export const ELEMENTS = {
+  snow:   { label: "Snowfall",      ramp: "snow" },
+  precip: { label: "Precipitation", ramp: "qpf" },
+  depth:  { label: "Snow depth",    ramp: "snow" },
+};
+
+export const TRACE = 0.001;
+export const GROUPS = ["CoCoRaHS", "COOP", "Trained spotter", "Official", "Public", "Other / not given"];
+
+// ------------------------------------------------------------------ time
+
+function zoneOffset(ms, timeZone) {
+  const parts = {};
+  for (const p of new Intl.DateTimeFormat("en-US", {
+    timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit",
+  }).formatToParts(ms)) parts[p.type] = +p.value;
+  return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second)
+    - Math.floor(ms / 1000) * 1000;
+}
+
+/** Milliseconds UTC for a wall-clock time in an IANA time zone. */
+export function zonedToUtc(year, month, day, hour, minute, timeZone) {
+  const wall = Date.UTC(year, month - 1, day, hour, minute);
+  const guess = wall - zoneOffset(wall, timeZone);
+  return wall - zoneOffset(guess, timeZone);
+}
+
+/**
+ * The period that counts for a storm: local midnight starting `start` to the end of `end`,
+ * optionally running on to noon the next day to catch morning-after totals.
+ * Dates are "YYYY-MM-DD".
+ */
+export function stormWindow(start, end, timeZone, nextMorning) {
+  const [y1, m1, d1] = start.split("-").map(Number);
+  const [y2, m2, d2] = end.split("-").map(Number);
+  return {
+    from: zonedToUtc(y1, m1, d1, 0, 0, timeZone),
+    to: zonedToUtc(y2, m2, d2 + 1, nextMorning ? 12 : 0, 0, timeZone),
+  };
+}
+
+// ------------------------------------------------------------------ shared
+
+export function amount(text) {
+  const t = String(text ?? "").trim();
+  if (/^(T|TRACE)$/i.test(t)) return TRACE;
+  if (!/^(\d+(\.\d*)?|\.\d+)$/.test(t)) return null;
+  return Number(t);
+}
+
+export const showAmount = v => (v > 0 && v <= TRACE ? "T" : String(Math.round(v * 100) / 100));
+
+export function sourceGroup(source) {
+  const s = String(source || "").toUpperCase();
+  if (/COCORAHS/.test(s)) return "CoCoRaHS";
+  if (/\bCO-?OP\b|COOPERATIVE/.test(s)) return "COOP";
+  if (/SPOTTER/.test(s)) return "Trained spotter";
+  if (/ASOS|AWOS|OFFICIAL|NWS (OFFICE|EMPLOYEE)/.test(s)) return "Official";
+  if (/PUBLIC|MEDIA|SOCIAL|HAM|AMATEUR/.test(s)) return "Public";
+  return "Other / not given";
+}
+
+function validSpot(lat, lon) {
+  return Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180
+    && !(lat === 0 && lon === 0);
+}
+
+// ------------------------------------------------------------------ PNS
+
+const ZONES = { AST: -4, EDT: -4, EST: -5, CDT: -5, CST: -6, MDT: -6, MST: -7, PDT: -7, PST: -8,
+                AKDT: -8, AKST: -9, HST: -10, CHST: 10, SST: -11, GMT: 0, UTC: 0 };
+const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+
+/** Split the archive's plain-text reply, which frames each product with \x01 and \x03. */
+export function splitProducts(text) {
+  return String(text).split("\x01").map(p => p.replace(/\x03/g, "").replace(/\r/g, ""))
+    .filter(p => p.trim() && !/^\s*ERROR:/.test(p));
+}
+
+const STATE_NAMES = /^(Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming|District of Columbia|Puerto Rico)$/i;
+
+/** Issuance time, headline and archive ID of one product. */
+export function productInfo(text) {
+  const wmo = /^([A-Z]{4}\d\d) ([A-Z]{4}) \d{6}.*\n\s*([A-Z0-9]{4,6})/m.exec(text);
+  const stamp = /^\s*(\d{1,2}?)(\d\d) (AM|PM) ([A-Za-z]{3,4}) [A-Za-z]{3} ([A-Za-z]{3})[a-z]* (\d{1,2}) (\d{4})/m.exec(text);
+  let issued = null, local = null;
+  if (stamp) {
+    const month = MONTHS.indexOf(stamp[5].toUpperCase()) + 1;
+    const hour = (+stamp[1] % 12) + (stamp[3] === "PM" ? 12 : 0);
+    const offset = ZONES[stamp[4].toUpperCase()];
+    if (month && offset !== undefined) {
+      local = { year: +stamp[7], month, day: +stamp[6], hour, minute: +stamp[2] };
+      issued = Date.UTC(local.year, month - 1, local.day, hour - offset, local.minute);
+    }
+  }
+  let id = null;
+  if (wmo && issued !== null) {
+    const utc = new Date(issued).toISOString().replace(/\D/g, "").slice(0, 12);
+    id = `${utc}-${wmo[2]}-${wmo[1]}-${wmo[3]}`;
+  }
+  // the first "...HEADLINE..." line that is not a county or state heading inside a table
+  const headline = [...text.matchAll(/^\.\.\.(.+?)(?:\.\.\.)?\s*$/gm)].map(m => m[1].trim())
+    .find(line => !/\b(county|counties|parish|borough)$/i.test(line) && !STATE_NAMES.test(line));
+  return { id, issued, local, headline: headline || "Public Information Statement" };
+}
+
+/** Map a PNS or metadata type name to a mapped element, or null. */
+export function pnsElement(kind, note = "") {
+  const k = kind.toUpperCase(), n = note.toUpperCase();
+  if (/WATER|SWE|ICE|FREEZ|SLEET/.test(k)) return null;
+  if (/^SNOW_?D(EPTH)?$/.test(k) || /DEPTH|ON GROUND/.test(k + " " + n)) return /SNOW/.test(k) ? "depth" : null;
+  if (k.startsWith("SNOW")) return "snow";
+  return /^(RAIN|PRECIP)/.test(k) ? "precip" : null;
+}
+
+const properName = s => s.replace(/\s+/g, " ").trim();
+
+/** Rows of the machine-readable block: date,time,state,county,town,[miles],[dir],lat,lon,type,value,unit,source,note */
+function metadataReports(lines, timeZone) {
+  const found = [];
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line.startsWith(":")) continue;
+    const f = line.slice(1).split(",").map(s => s.trim());
+    // place names can hold commas, so locate the latitude/longitude pair first
+    let at = -1;
+    for (let i = 4; i + 4 < f.length; i++) {
+      if (/^-?\d{1,2}\.\d+$/.test(f[i]) && /^-?\d{1,3}\.\d+$/.test(f[i + 1])) { at = i; break; }
+    }
+    const date = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(f[0]);
+    const clock = /^(\d{1,2})(\d\d)\s*([AP])M$/i.exec(f[1] || "");
+    if (at < 0 || !date || !clock) continue;
+    const kind = f[at + 2], note = f.slice(at + 6).join(" ").trim();
+    const element = pnsElement(kind, note);
+    const value = amount(f[at + 3]);
+    const lat = +f[at], lon = +f[at + 1];
+    if (!element || value === null || !/^in/i.test(f[at + 4]) || !validSpot(lat, lon)) continue;
+    const place = f.slice(4, at);
+    let name = place.filter(Boolean).join(", ");
+    // some offices give town, miles, direction as separate fields
+    if (place.length >= 3 && /^[\d.]+$/.test(place[place.length - 2]) && /^[NSEW]{1,3}$/.test(place[place.length - 1])) {
+      name = `${place[place.length - 2]} ${place[place.length - 1]} ${place.slice(0, -2).join(", ")}`;
+    }
+    name = properName(name.replace(/^null\s+/i, ""));
+    const hour = (+clock[1] % 12) + (clock[3].toUpperCase() === "P" ? 12 : 0);
+    const hours = /_(\d+)$/.exec(kind);
+    const source = /^(null)?$/i.test(f[at + 5] || "") ? "" : f[at + 5];
+    found.push({ element, value, lat, lon, name, state: f[2], county: f[3], source,
+                 time: zonedToUtc(+date[3], +date[1], +date[2], hour, +clock[2], timeZone),
+                 period: hours ? `${hours[1]} h` : "" });
+  }
+  return found;
+}
+
+// "Location   Amount  Time/Date   [Provider]  Lat/Lon"
+const TIMED_ROW = /^\s*(\S.*?)\s{2,}(?:[EMU]\s+)?(T|TRACE|\d*\.?\d+)(?:\s*(IN|INCH|INCHES))?\s+(\d{1,2})(\d\d)\s*([AP])M\s+(\d{1,2})\/(\d{1,2})\b(.*?)(\d{1,2}\.\d+)\s*([NS])\s*\/\s*(\d{1,3}\.\d+)\s*([EW])/i;
+// "Location   M 1.8   24   43.62N   84.05W"
+const PLAIN_ROW = /^\s*(\S.*?)\s{2,}(?:[EMU]\s+)?(T|TRACE|\d*\.?\d+)(?:\s+(\d{1,3}))?\s{2,}(\d{1,2}\.\d+)\s*([NS])\s+(\d{1,3}\.\d+)\s*([EW])\s*$/i;
+
+function titleElement(title) {
+  if (/ICE|FREEZING|SLEET|WATER|WIND|CHILL|TEMP|PEAK|GUST/.test(title)) return null;
+  if (/DEPTH|ON (THE )?GROUND/.test(title)) return /SNOW/.test(title) ? "depth" : null;
+  if (/SNOW/.test(title)) return "snow";
+  return /RAIN|PRECIP/.test(title) ? "precip" : null;
+}
+
+/** Rows of printed tables that give coordinates, for statements with no metadata block. */
+function tableReports(lines, info, timeZone) {
+  const found = [];
+  let title = "", state = "", county = "";
+  for (const line of lines) {
+    const text = line.trim();
+    const dotted = /^\.\.\.(.+?)(\.\.\.)?$/.exec(text);
+    if (dotted && / (County|Parish|Borough)$/i.test(dotted[1])) { county = dotted[1].replace(/ (County|Parish|Borough)$/i, ""); continue; }
+    const timed = TIMED_ROW.exec(line);
+    const plain = timed ? null : PLAIN_ROW.exec(line);
+    if (!timed && !plain) {
+      if (/(REPORTS?|TOTALS?)\b/i.test(text) && /SNOW|RAIN|PRECIP|SLEET|ICE|FREEZ|WIND|CHILL|TEMP|GUST/i.test(text)) {
+        title = text.toUpperCase();
+      } else if (dotted && !/\d|REPORT/i.test(dotted[1])) {
+        state = dotted[1].trim();
+        county = "";
+      }
+      continue;
+    }
+    const element = titleElement(title);
+    if (!element) continue;
+    let value, lat, lon, time, source = "", period = "";
+    if (timed) {
+      if (!timed[3] && /°|\bF\b|MPH/.test(timed[9])) continue;
+      value = amount(timed[2]);
+      lat = +timed[10] * (timed[11].toUpperCase() === "S" ? -1 : 1);
+      lon = +timed[12] * (timed[13].toUpperCase() === "W" ? -1 : 1);
+      source = timed[9].trim();
+      if (!info.local) continue;
+      const month = +timed[7];
+      let year = info.local.year;
+      if (month === 12 && info.local.month === 1) year -= 1;
+      const hour = (+timed[4] % 12) + (timed[6].toUpperCase() === "P" ? 12 : 0);
+      time = zonedToUtc(year, month, +timed[8], hour, +timed[5], timeZone);
+    } else {
+      value = amount(plain[2]);
+      lat = +plain[4] * (plain[5].toUpperCase() === "S" ? -1 : 1);
+      lon = +plain[6] * (plain[7].toUpperCase() === "W" ? -1 : 1);
+      period = plain[3] ? `${plain[3]} h` : "";
+      time = info.issued;       // these tables give no observation time
+    }
+    if (value === null || time === null || !validSpot(lat, lon)) continue;
+    found.push({ element, value, lat, lon, name: properName(timed ? timed[1] : plain[1]),
+                 state, county, source, time, period });
+  }
+  return found;
+}
+
+/** All mappable reports in one PNS product. */
+export function parsePns(text, timeZone) {
+  const info = productInfo(text);
+  const lines = text.split("\n");
+  const hasBlock = lines.some(l => /\*\*\s*METADATA\s*\*\*/i.test(l));
+  let reports = hasBlock ? metadataReports(lines, timeZone) : [];
+  if (!reports.length && !hasBlock) reports = tableReports(lines, info, timeZone);
+  for (const r of reports) {
+    r.kind = "PNS";
+    r.productId = info.id;
+    r.issued = info.issued ?? r.time;
+  }
+  return { info, reports, hasBlock };
+}
+
+// ------------------------------------------------------------------ LSR
+
+const LSR_TYPES = { SNOW: "snow", RAIN: "precip", "HEAVY RAIN": "precip", "SNOW DEPTH": "depth" };
+
+/** Mappable reports from the storm report GeoJSON. */
+export function parseLsr(geojson) {
+  const found = [];
+  for (const feature of geojson.features || []) {
+    const p = feature.properties || {};
+    const element = LSR_TYPES[String(p.typetext || "").toUpperCase()];
+    if (!element || p.magnitude === null || p.magnitude === "" || !/^in/i.test(p.unit || "")) continue;
+    let value = Number(p.magnitude);
+    if (!Number.isFinite(value) || value < 0) continue;
+    if (value > 0 && value < 0.005) value = TRACE;
+    const [lon, lat] = feature.geometry?.coordinates || [p.lon, p.lat];
+    const time = Date.parse(p.valid);
+    if (!validSpot(+lat, +lon) || Number.isNaN(time)) continue;
+    const issued = /^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)/.exec(p.product_id || "");
+    found.push({ kind: "LSR", element, value, lat: +lat, lon: +lon, name: properName(p.city || "Unnamed"),
+                 state: p.st || p.state || "", county: p.county || "", source: p.source || "",
+                 time, period: "", remark: p.remark || "", productId: p.product_id || null,
+                 issued: issued ? Date.UTC(+issued[1], +issued[2] - 1, +issued[3], +issued[4], +issued[5]) : time });
+  }
+  return found;
+}
+
+// ------------------------------------------------------------------ combining
+
+function kilometres(a, b) {
+  let dLon = Math.abs(a.lon - b.lon);
+  if (dLon > 180) dLon = 360 - dLon;
+  return Math.hypot(dLon * 111.32 * Math.cos((a.lat * Math.PI) / 180), (a.lat - b.lat) * 111.1);
+}
+
+const nameKey = name => name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const readingKey = r => `${r.kind}|${r.time}`;
+
+// storm reports round coordinates to 0.01 degree, so the same place can sit about a km apart
+function samePlace(place, report) {
+  const { readings } = place;
+  for (const r of readings.values()) {
+    if (kilometres(r, report) < (nameKey(r.name) === nameKey(report.name) ? 3 : 0.15)) return true;
+  }
+  // An LSR often renames a PNS observer ("2 E Auburn" for "Auburn 1.8 E"), so also match across
+  // the two report types on identical time and amount close by, one of each type at most.
+  if (readings.has(readingKey(report))) return false;
+  for (const r of readings.values()) {
+    if (r.kind !== report.kind && r.time === report.time && Math.abs(r.value - report.value) < 0.005
+        && kilometres(r, report) < 1.5) return true;
+  }
+  return false;
+}
+
+/**
+ * One value per location for one element. A reissued report (same place, type and observation
+ * time) replaces the earlier one; the location then shows its largest value. Values are
+ * never added together, because storm reports are usually running totals.
+ */
+export function combine(reports) {
+  const places = [];
+  const cells = new Map();                    // 0.05 degree bins, to avoid comparing every pair
+  // by issuance, and within one product the larger value last so that it is the one kept
+  const ordered = [...reports].sort((a, b) => a.issued - b.issued || a.value - b.value);
+  for (const report of ordered) {
+    const i = Math.floor(report.lat * 20), j = Math.floor(report.lon * 20);
+    let place = null;
+    for (let di = -1; di <= 1 && !place; di++) {
+      for (let dj = -1; dj <= 1 && !place; dj++) {
+        place = (cells.get(`${i + di},${j + dj}`) || []).find(p => samePlace(p, report)) || null;
+      }
+    }
+    if (!place) {
+      place = { first: report, readings: new Map() };
+      places.push(place);
+      const key = `${i},${j}`;
+      if (!cells.has(key)) cells.set(key, []);
+      cells.get(key).push(place);
+    }
+    place.readings.set(readingKey(report), report);  // later issuance wins
+  }
+  return places.map(({ first, readings }) => {
+    const list = [...readings.values()];
+    const best = list.reduce((a, b) => (b.value > a.value || (b.value === a.value && b.time > a.time) ? b : a));
+    const exact = list.find(r => r.kind === "PNS") || best;   // PNS names and coordinates are more precise
+    return { ...best, name: exact.name, lat: exact.lat, lon: exact.lon, source: best.source || exact.source,
+             key: `${nameKey(first.name)}|${first.lat.toFixed(3)}|${first.lon.toFixed(3)}`,
+             count: new Set(list.map(r => r.time)).size };
+  });
+}
+
+/** Reports of one element inside the window, from the chosen kinds and observer groups. */
+export function select(reports, { element, from, to, groups }) {
+  return reports.filter(r => r.element === element && r.time >= from && r.time < to
+    && (!groups || groups.has(sourceGroup(r.source))));
+}
+
+export function toCsv(rows, timeZone) {
+  const when = new Intl.DateTimeFormat("sv-SE", { timeZone, dateStyle: "short", timeStyle: "short" });
+  const cell = v => {
+    let s = String(v ?? "");
+    if (/^[=+@\t\r]|^-(?![\d.])/.test(s)) s = "'" + s;    // keep spreadsheets from running it
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const head = ["location", "county", "state", "amount_in", "trace", "observed_local", "observer",
+                "report_type", "latitude", "longitude", "reports_at_location", "product_id"];
+  return [head.join(",")].concat(rows.map(r => [
+    r.name, r.county, r.state, r.value <= TRACE && r.value > 0 ? 0 : r.value,
+    r.value <= TRACE && r.value > 0 ? "T" : "", when.format(r.time), r.source, r.kind,
+    r.lat, r.lon, r.count, r.productId].map(cell).join(","))).join("\n") + "\n";
+}

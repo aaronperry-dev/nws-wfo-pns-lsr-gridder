@@ -4,7 +4,7 @@ Pick a National Weather Service forecast office and a storm date or date range. 
 that office's public information statements (PNS) and local storm reports (LSR), maps each
 location's snowfall, precipitation or snow depth, and grids the values.
 
-Live site (once GitHub Pages is on): https://aaronperry-dev.github.io/nws-wfo-pns-lsr-gridder/
+Live site (after the first deployment): https://aaronperry-dev.github.io/nws-wfo-pns-lsr-gridder/
 
 Unofficial. Not an NWS product.
 
@@ -63,10 +63,17 @@ Opening `index.html` directly will not work; serve the folder:
 python3 -m http.server 8000     # then open http://localhost:8000
 ```
 
-## Publish with GitHub Pages
+## Build and deploy
 
-Repository **Settings → Pages → Build and deployment → Deploy from a branch**, then branch
-`main`, folder `/ (root)`. There is no build step.
+GitHub Actions does both (`.github/workflows/deploy.yml`). Set this once: repository
+**Settings → Pages → Build and deployment → Source: GitHub Actions**.
+
+- A push to `main` runs the tests, copies the site files into `_site/` and deploys that folder.
+- A pull request runs the tests and the build, without deploying.
+- To deploy again by hand: **Actions → Build and deploy → Run workflow**.
+
+A failing test stops the deployment, so the previous version stays live. The map backgrounds in
+`data/` are committed and are not rebuilt by the workflow.
 
 ## Develop
 
@@ -84,6 +91,7 @@ node --test        # Node 20.3 or newer; no packages to install
 | `data/` | office list and map backgrounds |
 | `tools/build_mapdata.py` | rebuilds `data/` |
 | `tests/` | tests and small sample statements |
+| `.github/workflows/deploy.yml` | tests, builds and deploys the site |
 
 ### Rebuilding the map backgrounds
 

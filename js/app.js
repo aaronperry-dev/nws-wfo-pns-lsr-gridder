@@ -1,11 +1,16 @@
 import { fetchLsr, fetchPns, productUrl } from "./archive.js";
+import { NOT_CONTIGUOUS, areaWindow, inArea, maxDays, mergeBase, needsOfficeFiles, officesArea, regionArea, widthKm } from "./areas.js";
 import { RAMPS, shade } from "./grid.js";
 import { crossValidate } from "./analysis.js";
 import { drawMap, mapBox, probe, stationsFor } from "./map.js";
 import { loadTerrain } from "./terrain.js";
-import { ELEMENTS, GROUPS, TRACE, combine, partialReports, select, showAmount, sourceGroup, stormWindow, toCsv, zonedToUtc, titleCase } from "./reports.js";
+import { ELEMENTS, GROUPS, TRACE, combine, partialReports, select, showAmount, sourceGroup, toCsv, zonedToUtc, titleCase } from "./reports.js";
 
-const MAX_DAYS = 14;
+const TERRAIN_WIDTH = 900;       // km: wider than this, one elevation effect makes no sense
+const MANY_VALUES = 700;         // locations above which values start switched off
+const TABLE_ROWS = 400;
+const STATEMENTS = 150;
+const ACCURACY_SAMPLE = 1500;
 const SOURCE_TEXT = {
   both: "NWS public information statements and local storm reports",
   pns: "NWS public information statements",
@@ -13,8 +18,9 @@ const SOURCE_TEXT = {
 };
 const $ = id => document.getElementById(id);
 
-let offices = [];
-const basemaps = new Map();
+const catalog = { offices: [], regions: [], neighbors: {} };
+let extra = [];                  // office codes added to the one in the menu
+const files = new Map();         // map backgrounds already fetched
 let data = null;                 // the result of the last search
 let view = null;                 // what the canvas currently shows
 let rows = [];                   // the locations currently mapped
@@ -25,6 +31,9 @@ const excluded = new Map();      // element -> keys clicked off the map
 const sort = { column: "value", direction: -1 };
 let terrain = null;              // {key, at} for the box last loaded
 let terrainLoading = null;
+let scoring = 0;                 // timer for the accuracy line
+let showAll = false;             // the whole table, however long
+let valuesHidden = false;        // true when the page, not the user, switched values off
 
 function node(tag, text, className) {
   const e = document.createElement(tag);
@@ -42,91 +51,181 @@ const leftOut = () => {
   return excluded.get(element);
 };
 
-const when = (ms, timeZone, withZone = false) => new Intl.DateTimeFormat("en-US", {
-  timeZone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
-  ...(withZone ? { timeZoneName: "short" } : {}),
-}).format(ms);
+const timeFormats = new Map();
+const when = (ms, timeZone, withZone = false) => remember(timeFormats, `${timeZone} ${withZone}`,
+  () => new Intl.DateTimeFormat("en-US", {
+    timeZone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+    ...(withZone ? { timeZoneName: "short" } : {}),
+  })).format(ms);
 
 const day = iso => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" })
   .format(Date.parse(iso + "T00:00:00Z"));
 
 const amountText = v => (v > 0 && v <= TRACE ? "trace" : `${showAmount(v)} in`);
 
+// ------------------------------------------------------------ choosing the area
+
+const chosenRegion = () => ($("office").value.startsWith("r:") ? $("office").value.slice(2) : null);
+
+function chosenArea() {
+  const region = chosenRegion();
+  return region ? regionArea(catalog, region) : officesArea(catalog, [$("office").value, ...extra]);
+}
+
+/** Redraws the added offices and the line describing a region. */
+function renderChoice() {
+  const region = chosenRegion(), main = $("office").value;
+  $("more").hidden = Boolean(region) || NOT_CONTIGUOUS.has(main);
+  if ($("more").hidden) extra = [];
+  extra = extra.filter(id => id !== main);
+  $("chips").replaceChildren(...extra.map(id => {
+    const chip = node("button", `${id} ×`);
+    chip.type = "button";
+    chip.title = `Remove ${catalog.offices.find(o => o.id === id)?.name || id}`;
+    chip.setAttribute("aria-label", chip.title);
+    chip.onclick = () => { extra = extra.filter(x => x !== id); renderChoice(); };
+    return chip;
+  }));
+  $("alone").hidden = !extra.length;
+  const free = catalog.offices.filter(o => !NOT_CONTIGUOUS.has(o.id) && o.id !== main && !extra.includes(o.id));
+  $("add").replaceChildren(new Option("Add another office…", ""), ...free.map(o => new Option(`${o.id} · ${o.name}`, o.id)));
+  const note = $("areanote");
+  note.hidden = !region;
+  if (region) {
+    const found = catalog.regions.find(r => r.id === region);
+    const states = found.states.length > 20 ? "the 48 contiguous states and DC" : found.states.join(", ");
+    const offices = found.offices.length > 20 ? `${found.offices.length} forecast offices` : found.offices.join(", ");
+    note.textContent = `Reports in ${states}, from ${offices}.`
+      + (found.offices.length > 30 ? " Large searches download several megabytes." : "");
+  }
+}
+
+function addNeighbors() {
+  const selected = [$("office").value, ...extra];
+  const found = selected.flatMap(id => catalog.neighbors[id] || []).filter(id => !selected.includes(id));
+  extra = [...extra, ...new Set(found)];
+  renderChoice();
+}
+
 // ------------------------------------------------------------ searching
 
 function readForm() {
   const start = $("start").value;
   const end = $("end").value || start;
-  return { office: $("office").value, start, end, source: $("source").value, morning: $("morning").checked };
+  return { start, end, source: $("source").value, morning: $("morning").checked };
 }
 
-function problem(query) {
+function problem(query, area) {
+  if (!area) return "Choose a forecast office or region.";
   if (!query.start) return "Enter the storm start date.";
   if (query.end < query.start) return "The end date is before the start date.";
   const days = (Date.parse(query.end) - Date.parse(query.start)) / 86400000 + 1;
-  if (days > MAX_DAYS) return `Choose ${MAX_DAYS} days or fewer.`;
+  if (days > maxDays(area)) {
+    return `Choose ${maxDays(area)} days or fewer${maxDays(area) < 14 ? " for an area with this many offices" : ""}.`;
+  }
   return null;
 }
 
-async function loadBase(id) {
-  if (!basemaps.has(id)) {
-    const response = await fetch(`data/map/${id}.json`);
-    if (!response.ok) throw new Error(`map background for ${id} is missing`);
-    basemaps.set(id, await response.json());
+async function loadFile(path) {
+  if (!files.has(path)) {
+    const response = await fetch(path);
+    if (!response.ok) throw new Error(`the map background ${path} is missing`);
+    files.set(path, await response.json());
   }
-  return basemaps.get(id);
+  return files.get(path);
+}
+
+async function loadBase(area) {
+  const own = () => Promise.all(area.offices.map(o => loadFile(`data/map/${o.id}.json`)));
+  if (area.kind === "office") return (await own())[0];
+  const [us, offices] = await Promise.all([loadFile("data/us.json"), needsOfficeFiles(area) ? own() : []]);
+  return mergeBase(area, us, offices);
 }
 
 async function search() {
   const query = readForm();
-  const wrong = problem(query);
+  const area = chosenArea();
+  const wrong = problem(query, area);
   if (wrong) return say([[wrong, "error"]]);
-  const office = offices.find(o => o.id === query.office);
   running?.abort();
   const controller = running = new AbortController();
   $("go").disabled = true;
   $("results").hidden = true;
   data = null;
-  say([[`Fetching ${office.id} reports from the archive…`]]);
 
-  const params = new URLSearchParams({ office: office.id, start: query.start, end: query.end,
-                                       source: query.source, morning: query.morning ? "1" : "0" });
+  const what = area.kind === "region" ? area.name : area.offices.map(o => o.id).join(", ");
+  const waiting = {};
+  const progress = name => (done, total) => {
+    waiting[name] = `${name} ${done} of ${total}`;
+    if (controller === running) {
+      say([[`Fetching ${what.length > 60 ? `${area.offices.length} offices` : what} reports from the archive…`
+        + (total > 1 ? ` (${Object.values(waiting).join(", ")})` : "")]]);
+    }
+  };
+  say([[`Fetching ${what.length > 60 ? `${area.offices.length} offices` : what} reports from the archive…`]]);
+
+  const params = new URLSearchParams({
+    ...(area.kind === "region" ? { region: area.id } : { office: area.offices.map(o => o.id).join(",") }),
+    start: query.start, end: query.end, source: query.source, morning: query.morning ? "1" : "0",
+  });
   history.replaceState(null, "", `?${params}`);
 
   try {
-    const window_ = stormWindow(query.start, query.end, office.tz, query.morning);
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90000)]);
+    const window_ = areaWindow(area, query.start, query.end, query.morning);
+    const keep = r => inArea(area, r);
     const [base, pns, lsr] = await Promise.all([
-      loadBase(office.id),
-      query.source === "lsr" ? null : fetchPns(office, window_, signal).catch(error => ({ error })),
-      query.source === "pns" ? null : fetchLsr(office, window_, signal).catch(error => ({ error })),
+      loadBase(area),
+      query.source === "lsr" ? null
+        : fetchPns(area.offices, window_, controller.signal, progress("PNS"), keep).catch(error => ({ error })),
+      query.source === "pns" ? null
+        : fetchLsr(area.offices, window_, controller.signal, progress("LSR")).catch(error => ({ error })),
     ]);
     if (controller !== running) return;
 
     const notes = [], reports = [];
     for (const [name, result] of [["PNS", pns], ["LSR", lsr]]) {
-      if (result?.error) notes.push([`Could not fetch ${name} reports: ${result.error.message}. Try again in a minute.`, "error"]);
+      if (!result) continue;
+      if (result.error) {
+        notes.push([`Could not fetch ${name} reports: ${result.error.message}. Try again in a minute.`, "error"]);
+        continue;
+      }
+      if (result.failed.length) {
+        notes.push([`${name} reports are missing for ${result.failed.join(", ")}: the archive did not answer. Try again in a minute.`, "error"]);
+      }
+      if (result.truncated) notes.push([`The ${name} list reached its size limit, so some may be missing. Use a shorter date range.`, "error"]);
+      for (const r of result.reports) if (keep(r)) reports.push(r);
     }
-    if (pns && !pns.error) for (const r of pns.reports) reports.push(r);
-    if (lsr && !lsr.error) for (const r of lsr) reports.push(r);
-    if (pns?.truncated) notes.push(["The statement list reached its size limit, so some may be missing. Use a shorter date range.", "error"]);
 
     if (pns && !pns.error && pns.products.length && !pns.reports.length) {
-      notes.push([`${office.id} statements for these dates give no coordinates this page can read, so PNS adds nothing to the map.`
+      notes.push(["These statements give no coordinates this page can read, so PNS adds nothing to the map."
         + (query.source === "pns" ? " Try LSR reports." : "")]);
     }
 
-    data = { query, office, base, window: window_, reports, products: pns && !pns.error ? pns.products : null };
+    const office = { id: area.id, name: area.name, tz: window_.tz, bounds: area.bounds, wrap: area.wrap };
+    data = { query, area, office, base, window: window_, reports, products: pns && !pns.error ? pns.products : null,
+             combined: new Map(), scores: new Map() };
     excluded.clear();
+    showAll = false;
     $("cutoff").value = "";
     const inWindow = reports.filter(r => r.time >= window_.from && r.time < window_.to);
     const have = Object.keys(ELEMENTS).filter(e => inWindow.some(r => r.element === e));
     // open on snowfall when there is any
     element = have.find(e => e === "snow" && inWindow.some(r => r.element === e && r.value > 0)) || have[0] || null;
 
-    notes.unshift([`NWS ${office.name} (${office.id}): reports observed ${when(window_.from, office.tz)} to ${when(window_.to, office.tz, true)}.`]);
+    const wide = widthKm(area) > TERRAIN_WIDTH;
+    if (wide) $("terrain").checked = false;
+    $("terrain").disabled = wide;
+    $("terrain").parentElement.title = wide ? `Only for areas up to about ${TERRAIN_WIDTH} km across` : "";
+    // thousands of numbers hide the map, so start large searches without them
+    const crowded = element && locations(element).length > MANY_VALUES;
+    if (crowded && $("values").checked) { $("values").checked = false; valuesHidden = true; }
+    else if (!crowded && valuesHidden) { $("values").checked = true; valuesHidden = false; }
+
+    const label = area.kind === "region" ? area.name : `NWS ${area.name}${area.kind === "office" ? ` (${area.id})` : ""}`;
+    notes.unshift([`${label}: reports observed ${when(window_.from, office.tz)} to ${when(window_.to, office.tz, true)}.`
+      + (new Set(area.offices.map(o => o.tz)).size > 1 ? " All times are shown in the easternmost time zone." : "")]);
     if (!element && !pns?.error && !lsr?.error) {
-      notes.push(["No snowfall, precipitation or snow depth reports with coordinates were found. Check the dates and office, or try the other report type."]);
+      notes.push(["No snowfall, precipitation or snow depth reports with coordinates were found. Check the dates and area, or try the other report type."]);
     }
     say(notes);
     renderProducts();
@@ -167,12 +266,14 @@ function render() {
     return label;
   }));
 
-  rows = element ? combine(select(data.reports, { element, from: w.from, to: w.to, groups })) : [];
+  rows = element ? locations(element) : [];
   markEarly();
   renderMap();
-  renderAccuracy();
   renderStats();
   renderTable();
+  clearTimeout(scoring);
+  $("accuracy").textContent = element ? "Scoring these settings…" : "";
+  scoring = setTimeout(renderAccuracy, 30);
   const out = element ? leftOut().size : 0;
   $("restore").hidden = !out;
   $("restore").textContent = `Restore ${out} left out`;
@@ -180,10 +281,20 @@ function render() {
   $("smooth").disabled = $("method").value === "kriging";
   $("fine").disabled = !$("terrain").checked;
   $("clip").disabled = !$("shading").checked;
-  $("map").setAttribute("aria-label", `Map of ${rows.length} reports for ${office.id}`);
+  $("map").setAttribute("aria-label", `Map of ${rows.length} reports for ${data.area.name}`);
 }
 
 // ------------------------------------------------------------ analysis choices
+
+/** One row per place for an element, from the observers that are ticked. */
+const locations = name => remember(data.combined, `${name}|${[...groups].sort()}`,
+  () => combine(select(data.reports, { element: name, from: data.window.from, to: data.window.to, groups })));
+
+/** The value for `key`, worked out only the first time. */
+function remember(map, key, work) {
+  if (!map.has(key)) map.set(key, work());
+  return map.get(key);
+}
 
 /** Locations that go into the shading, statistics and downloads. */
 const used = () => rows.filter(r => !r.early && !leftOut().has(r.key));
@@ -192,14 +303,6 @@ const used = () => rows.filter(r => !r.early && !leftOut().has(r.key));
 function cutoff() {
   const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec($("cutoff").value);
   return m ? zonedToUtc(+m[1], +m[2], +m[3], +m[4], +m[5], data.office.tz) : null;
-}
-
-/** Wall-clock text a datetime-local box accepts, rounded down to the hour. */
-function localInput(ms, timeZone) {
-  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
-    timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23",
-  }).formatToParts(ms).map(x => [x.type, x.value]));
-  return `${p.year}-${p.month}-${p.day}T${p.hour}:00`;
 }
 
 /**
@@ -261,11 +364,11 @@ function renderMap() {
   const method = $("method").value;
   view = drawMap($("map"), {
     office, base, points: rows, excluded: leftOut(), ramp,
-    title: `NWS ${office.name}: ${titleCase(label)} Reports (Inches)`,
+    title: `${data.area.title}: ${titleCase(label)} Reports (Inches)`,
     period: `Storm of ${dates}${after}`,
     sourceLine: `Reports: ${SOURCE_TEXT[query.source]} via IEM`,
     extent: $("extent").value, smooth: $("smooth").value,
-    shading: $("shading").checked, values: $("values").checked, clip: $("clip").checked,
+    shading: $("shading").checked, dots: $("dots").checked, values: $("values").checked, clip: $("clip").checked,
     method, terrain: ground, fine: $("fine").checked,
     note: `Unofficial Estimate · ${method === "kriging" ? "Kriging" : `Barnes, ${$("smooth").value}`}`,
   });
@@ -300,10 +403,13 @@ function renderAccuracy() {
   const since = at ?? times[times.length >> 1];
   const train = used();
   const stations = stationsFor(data.office, rows, $("extent").value, train, ground);
-  const targets = train.flatMap((r, i) => (r.last >= since ? [i] : []));
-  const score = crossValidate(stations, targets, {
-    method: $("method").value, smooth: $("smooth").value, terrain: Boolean(ground),
-  });
+  const late = train.flatMap((r, i) => (r.last >= since ? [i] : []));
+  // an even sample is enough to score very large searches
+  const every = Math.max(1, Math.ceil(late.length / ACCURACY_SAMPLE));
+  const targets = late.filter((_, i) => i % every === 0);
+  const settings = { method: $("method").value, smooth: $("smooth").value, terrain: Boolean(ground) };
+  const key = JSON.stringify([element, settings, ground && $("extent").value, since, train.map(r => r.key + r.value)]);
+  const score = remember(data.scores, key, () => crossValidate(stations, targets, settings));
   line.textContent = score
     ? `Average miss with these settings: ${score.mae.toFixed(element === "precip" ? 2 : 1)} in `
       + `(${score.n} reports ${at === null ? "from the later half of the storm" : `from after ${when(at, data.office.tz)}`}, `
@@ -339,7 +445,7 @@ function renderProducts() {
   if (!data.products.length) return list.replaceChildren(node("li", "No public information statements were found."));
   // statements with mappable reports first
   const ordered = [...data.products].sort((a, b) => (b.mapped > 0) - (a.mapped > 0) || (b.issued || 0) - (a.issued || 0));
-  list.replaceChildren(...ordered.map(p => {
+  const items = ordered.slice(0, STATEMENTS).map(p => {
     const item = node("li"), headline = titleCase(p.headline);
     if (p.id) {
       const link = node("a", headline);
@@ -349,9 +455,12 @@ function renderProducts() {
       item.append(link);
     } else item.append(node("span", headline));
     const issued = p.issued ? `Issued ${when(p.issued, data.office.tz)}` : "Issue time not read";
-    item.append(node("small", `${issued} · ${p.mapped ? `${p.mapped} reports in the window` : "no reports mapped from it"}`));
+    const from = data.area.offices.length > 1 ? `${p.office} · ` : "";
+    item.append(node("small", `${from}${issued} · ${p.mapped ? `${p.mapped} reports in the window` : "no reports mapped from it"}`));
     return item;
-  }));
+  });
+  if (ordered.length > STATEMENTS) items.push(node("li", `${ordered.length - STATEMENTS} more statements not listed.`));
+  list.replaceChildren(...items);
 }
 
 const COLUMNS = [
@@ -376,7 +485,10 @@ function renderTable() {
   const ordered = [...rows].sort((a, b) => sort.direction *
     (typeof a[sort.column] === "number" ? a[sort.column] - b[sort.column]
       : String(a[sort.column]).localeCompare(String(b[sort.column]))));
-  const body = ordered.map(r => {
+  const shown = showAll ? ordered : ordered.slice(0, TABLE_ROWS);
+  $("tablemore").hidden = shown.length === ordered.length;
+  $("tablemore").firstElementChild.textContent = `Showing ${shown.length} of ${ordered.length} locations. The CSV has every one used.`;
+  const body = shown.map(r => {
     const tr = node("tr", undefined, leftOut().has(r.key) ? "out" : r.early ? "early" : "");
     const value = node("td"), swatch = node("i");
     swatch.style.background = shade(r.value, RAMPS[ELEMENTS[element].ramp], 0) || "#fff";
@@ -436,7 +548,7 @@ function click(event) {
   const at = probe($("map"), view, event);
   const touch = event.pointerType === "touch";
   // a first tap on a touch screen only shows the details
-  if (!at.best || at.best.p.early || (touch && tapped !== at.best.p.key)) {
+  if (!at.best || !at.best.shown || at.best.p.early || (touch && tapped !== at.best.p.key)) {
     tapped = at.best ? at.best.p.key : null;
     hover(event);
     return;
@@ -463,28 +575,56 @@ const fileStem = () => `${data.office.id}_${element}_${data.query.start}_${data.
 
 function applyUrl() {
   const q = new URLSearchParams(location.search);
-  const office = (q.get("office") || "").toUpperCase();
-  if (offices.some(o => o.id === office)) $("office").value = office;
+  const ids = (q.get("office") || "").toUpperCase().split(",").filter(id => catalog.offices.some(o => o.id === id));
+  if (ids.length) {
+    $("office").value = ids[0];
+    extra = ids.slice(1).filter(id => !NOT_CONTIGUOUS.has(id));
+  }
+  if (catalog.regions.some(r => r.id === q.get("region"))) $("office").value = `r:${q.get("region")}`;
+  renderChoice();
   for (const id of ["start", "end"]) if (/^\d{4}-\d\d-\d\d$/.test(q.get(id) || "")) $(id).value = q.get(id);
   if (Object.hasOwn(SOURCE_TEXT, q.get("source") || "")) $("source").value = q.get("source");
   if (q.has("morning")) $("morning").checked = q.get("morning") !== "0";
   return Boolean($("start").value);
 }
 
+function fillMenu() {
+  const group = (label, options) => {
+    const box = node("optgroup");
+    box.label = label;
+    box.append(...options);
+    return box;
+  };
+  $("office").replaceChildren(
+    group("Regions", catalog.regions.map(r => new Option(r.name, `r:${r.id}`))),
+    group("Forecast Offices", catalog.offices.map(o => new Option(`${o.id} · ${o.name}`, o.id))),
+  );
+  $("office").value = "GYX";
+}
+
 async function start() {
   $("query").addEventListener("submit", event => { event.preventDefault(); search(); });
   $("example").onclick = () => {
     $("office").value = "GYX";
+    extra = [];
+    renderChoice();
     $("start").value = "2026-02-22";
     $("end").value = "2026-02-23";
     $("source").value = "both";
     $("morning").checked = true;
     search();
   };
-  for (const id of ["extent", "smooth", "shading", "values", "clip", "complete", "method", "terrain", "fine"]) {
+  $("office").onchange = () => { extra = []; renderChoice(); };
+  $("add").onchange = () => { if ($("add").value) extra.push($("add").value); renderChoice(); };
+  $("neighbors").onclick = addNeighbors;
+  $("alone").onclick = () => { extra = []; renderChoice(); };
+  for (const id of ["extent", "smooth", "shading", "clip", "complete", "method", "terrain", "fine"]) {
     $(id).onchange = render;
   }
+  $("dots").onchange = render;
+  $("values").onchange = () => { valuesHidden = false; render(); };
   $("cutoff").onchange = render;
+  $("showall").onclick = () => { showAll = true; renderTable(); };
   $("restore").onclick = () => { leftOut().clear(); render(); };
   $("png").onclick = () => $("map").toBlob(blob => save(blob, `${fileStem()}.png`));
   $("csv").onclick = () => save(new Blob([toCsv(used(), data.office.tz)],
@@ -496,19 +636,18 @@ async function start() {
   $("start").max = $("end").max = today;
 
   try {
-    const response = await fetch("data/offices.json");
-    if (!response.ok) throw new Error(response.status);
-    offices = await response.json();
+    const read = async path => {
+      const response = await fetch(path);
+      if (!response.ok) throw new Error(response.status);
+      return response.json();
+    };
+    const [offices, regions] = await Promise.all([read("data/offices.json"), read("data/regions.json")]);
+    Object.assign(catalog, { offices, regions: regions.regions, neighbors: regions.neighbors });
   } catch {
     say([["Could not load the office list. If you opened the file directly, serve the folder instead: python3 -m http.server", "error"]]);
     return;
   }
-  $("office").replaceChildren(...offices.map(o => {
-    const option = node("option", `${o.id} · ${o.name}`);
-    option.value = o.id;
-    return option;
-  }));
-  $("office").value = "GYX";
+  fillMenu();
   if (applyUrl()) search();
 }
 

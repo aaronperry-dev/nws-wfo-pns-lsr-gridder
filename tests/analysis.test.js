@@ -119,3 +119,21 @@ test("partial reports are those far below later reports nearby", () => {
   const islands = [-179.9, 179.9, 180].map((lon, i) => row(`p${i}`, 20, 20, 52, lon));
   assert.deepEqual([...partialReports([row("west", 5, 1, 52, -179.95), ...islands])], ["west"]);
 });
+
+test("report dots are thinned so none overlaps, keeping the largest and the user's left out", async () => {
+  const { layoutDots } = await import("../js/map.js");
+  let seed = 3; const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  const spots = Array.from({ length: 3000 }, (_, i) => ({
+    x: random() * 200, y: random() * 200, out: i === 5, p: { value: random() * 10, early: i % 7 === 0 },
+  }));
+  spots[11].p.value = 99;
+  spots[11].p.early = false;
+  layoutDots(spots, 10, d => d.x < 30);
+  const shown = spots.filter(d => d.shown && !d.out);
+  assert.ok(shown.length > 100 && shown.length < spots.length / 5);
+  assert.ok(spots[5].shown && spots[11].shown);
+  for (const a of shown) {
+    assert.ok(a.x >= 30 || a === spots[11]);
+    for (const b of shown) if (a !== b) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= 10);
+  }
+});

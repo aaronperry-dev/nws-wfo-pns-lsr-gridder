@@ -12,14 +12,26 @@ export const GROUPS = ["CoCoRaHS", "COOP", "Trained spotter", "Official", "Publi
 
 // ------------------------------------------------------------------ time
 
+// Making a date formatter is slow and thousands of reports share a handful of hours, so one
+// is kept per zone and each hour's offset is looked up once (offsets only change on the hour).
+const formats = new Map(), offsets = new Map();
+
 function zoneOffset(ms, timeZone) {
+  const hour = Math.floor(ms / 3600000), key = `${timeZone} ${hour}`;
+  let offset = offsets.get(key);
+  if (offset !== undefined) return offset;
+  let format = formats.get(timeZone);
+  if (!format) {
+    formats.set(timeZone, format = new Intl.DateTimeFormat("en-US", {
+      timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit",
+    }));
+  }
   const parts = {};
-  for (const p of new Intl.DateTimeFormat("en-US", {
-    timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", second: "2-digit",
-  }).formatToParts(ms)) parts[p.type] = +p.value;
-  return Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second)
-    - Math.floor(ms / 1000) * 1000;
+  for (const p of format.formatToParts(hour * 3600000)) parts[p.type] = +p.value;
+  offset = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second) - hour * 3600000;
+  offsets.set(key, offset);
+  return offset;
 }
 
 /** Milliseconds UTC for a wall-clock time in an IANA time zone. */
@@ -357,12 +369,28 @@ export function partialReports(rows) {
     const east = ((((a.lon - b.lon) % 360) + 540) % 360) - 180;
     return Math.hypot((a.lat - b.lat) * 111.1, east * 111.32 * Math.cos((a.lat * Math.PI) / 180));
   };
+  // bins of 0.3 degrees of latitude by 0.6 of longitude, so only close reports are compared
+  const column = lon => Math.floor((((lon % 360) + 360) % 360) / 0.6);
+  const bins = new Map();
+  for (const row of rows) {
+    const key = `${Math.floor(row.lat / 0.3)},${column(row.lon)}`;
+    if (!bins.has(key)) bins.set(key, []);
+    bins.get(key).push(row);
+  }
   const found = new Set();
   for (const row of rows) {
-    const later = rows
-      .filter(o => o.last >= row.last + PARTIAL.later && apart(row, o) < PARTIAL.km)
-      .map(o => o.value).sort((a, b) => a - b);
+    const j = Math.floor(row.lat / 0.3), i = column(row.lon);
+    const span = Math.ceil(PARTIAL.km / (0.6 * 111.32 * Math.max(0.2, Math.cos((row.lat * Math.PI) / 180))));
+    const later = [];
+    for (let dj = -1; dj <= 1; dj++) {
+      for (let di = -span; di <= span; di++) {
+        for (const other of bins.get(`${j + dj},${(i + di + 600) % 600}`) || []) {
+          if (other.last >= row.last + PARTIAL.later && apart(row, other) < PARTIAL.km) later.push(other.value);
+        }
+      }
+    }
     if (later.length < PARTIAL.reports) continue;
+    later.sort((a, b) => a - b);
     const mid = later.length >> 1;
     const median = later.length % 2 ? later[mid] : (later[mid - 1] + later[mid]) / 2;
     if (row.value < PARTIAL.share * median && median - row.value >= PARTIAL.short) found.add(row.key);

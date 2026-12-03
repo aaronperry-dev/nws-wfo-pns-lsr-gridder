@@ -1,8 +1,8 @@
 # NWS PNS and LSR Report Gridder
 
-Pick a National Weather Service forecast office and a storm date or date range. The page fetches
-that office's public information statements (PNS) and local storm reports (LSR), maps each
-location's snowfall, precipitation or snow depth, and grids the values.
+Pick a National Weather Service forecast office, several offices or a region, and a storm date or
+date range. The page fetches their public information statements (PNS) and local storm reports
+(LSR), maps each location's snowfall, precipitation or snow depth, and grids the values.
 
 Live site (after the first deployment): https://aaronperry-dev.github.io/nws-wfo-pns-lsr-gridder/
 
@@ -10,16 +10,54 @@ Unofficial. Not an NWS product.
 
 ## Using It
 
-1. Choose the office and the storm start date. The end date is optional (14 days at most).
+1. Choose a region or an office, and the storm start date. The end date is optional: 14 days at
+   most, or 7 for areas with more than 8 offices.
 2. Choose PNS, LSR or both. "Through noon the next day" picks up the morning observations
    that follow a storm.
 3. Press **Get reports**.
 
-On the map you can switch element, view, smoothing, shading and values, filter by observer type
+On the map you can switch element, view, smoothing, shading, dots and values, filter by observer type
 (for example CoCoRaHS only), click a dot to leave a suspect report out, save a PNG and download
 a CSV. The address bar holds the search, so it can be bookmarked or shared.
 
-Example: `?office=GYX&start=2026-02-22&end=2026-02-23&source=both`
+Examples: `?office=GYX&start=2026-02-22&end=2026-02-23&source=both`,
+`?office=GYX,BOX&start=2026-01-25&end=2026-01-27`,
+`?region=new-england&start=2026-01-25&end=2026-01-27`
+
+## Several Offices and Regions
+
+- **Also include** adds offices to the one chosen. **Add neighboring offices** adds those that
+  border the ones already chosen; press it again to go one ring farther.
+- **Regions:** New England, Northeast, Mid-Atlantic, Southeast, Great Lakes, Ohio Valley,
+  Midwest, Great Plains, Northern Plains, Southern Plains, South Central, Rocky Mountains,
+  Southwest, California, Northwest and the Contiguous United States. A region is a set of
+  states: it keeps the reports in those states, from every office that serves them. The lists
+  are in `data/regions.json`.
+- Alaska, Hawaii, Guam and Puerto Rico offices can only be searched one at a time.
+- Across time zones, the window starts at midnight in the easternmost zone and ends in the
+  westernmost; times are shown in the easternmost.
+- Terrain adjustment is off for areas more than 900 km across, where one elevation effect
+  would not mean anything.
+- Large searches start with value labels off.
+
+## How the Map Avoids Clutter
+
+Space is handed out in order, and nothing is drawn over something placed before it: report dots
+you left out and the largest report, then city names, then other dots, then values. In crowded
+places only some dots are drawn (the largest, then the middle value of each small patch), and
+the map says how many. Every report still goes into the shading, hovering, statistics and CSV.
+County lines are dropped on very wide maps.
+
+## Speed and the Archive's Limits
+
+- A search is usually two requests: one for all statements and one for all storm reports.
+  Storm reports for more than 30 offices are asked for in parts, and any answer that comes back
+  full (9,999 statements or 10,000 storm reports) is asked for again in halves.
+- Requests to one service start at least a second apart, with no more than two in flight. A
+  refusal (429 or a server error) pauses that service before trying again. The archive's only
+  published per-address limit, one request a second, is for a different product (DSM).
+- Answers are remembered while the page is open (one minute for recent storms), so repeating a
+  search, or switching display options, asks the archive for nothing.
 
 ## Analysis Options
 
@@ -34,7 +72,7 @@ Example: `?office=GYX&start=2026-02-22&end=2026-02-23&source=both`
 - **Terrain adjustment** (off by default) fits inches per 100 m of elevation, together with a
   broad horizontal trend. It is applied only when that figure can be told apart from zero, and
   never extrapolates above the highest report.
-- **Fine detail** uses a grid of about 0.8 km (coarser for very large forecast areas) when
+- **Fine detail** uses a grid of about 0.8 km (coarser for large areas) when
   terrain is applied. It adds terrain shape, not new observations.
 - **Average miss** predicts each report from the later half of the storm from all the others.
   Lower is better. It says nothing about places far from any report, such as high summits.
@@ -55,7 +93,7 @@ scores at places that have reports, so they are optimistic for mountains and emp
 
 ## What the Numbers Mean
 
-- Dates are local to the chosen office.
+- Dates are local to the chosen office (see above for areas spanning time zones).
 - Each location shows its **largest** reported value in the window. Values are never added
   together, because storm reports are usually running totals. So a range covering two storms,
   or 24-hour reports from a multi-day storm, can read lower than the true total.
@@ -80,8 +118,8 @@ scores at places that have reports, so they are optimistic for mountains and emp
 Reports are requested by your browser from the
 [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu/) archive. No key or server is needed.
 
-- LSR: `https://mesonet.agron.iastate.edu/geojson/lsr.geojson?sts=YYYYMMDDHHMM&ets=YYYYMMDDHHMM&wfos=GYX`
-- PNS: `https://mesonet.agron.iastate.edu/cgi-bin/afos/retrieve.py?pil=PNSGYX&sdate=...&edate=...&limit=500&fmt=text`
+- LSR: `https://mesonet.agron.iastate.edu/geojson/lsr.geojson?sts=YYYYMMDDHHMM&ets=YYYYMMDDHHMM&wfos=GYX,BOX`
+- PNS: `https://mesonet.agron.iastate.edu/cgi-bin/afos/retrieve.py?pil=PNSGYX,PNSBOX&sdate=...&edate=...&limit=9999&fmt=text`
 
 Map backgrounds: NWS county warning area boundaries, US Census Bureau state and county outlines,
 Natural Earth countries, and city names from [GeoNames](https://www.geonames.org/)
@@ -121,13 +159,15 @@ node --test        # Node 20.3 or newer; no packages to install
 | --- | --- |
 | `index.html`, `styles.css`, `js/app.js` | the dashboard |
 | `js/reports.js` | PNS and LSR parsing, time windows, combining |
-| `js/archive.js` | archive requests |
+| `js/archive.js` | archive requests, their queue and cache |
+| `js/areas.js` | offices, regions and storm windows |
 | `js/grid.js` | color scales and Barnes gridding |
 | `js/analysis.js` | kriging, terrain adjustment and the accuracy score |
 | `js/terrain.js` | elevation tiles |
 | `js/map.js` | canvas map |
-| `data/` | office list and map backgrounds |
-| `tools/build_mapdata.py` | rebuilds `data/` |
+| `data/` | office list, regions and map backgrounds |
+| `tools/build_mapdata.py` | rebuilds the office list and office map backgrounds |
+| `tools/build_regions.py` | rebuilds `data/regions.json` and `data/us.json` |
 | `tests/` | tests and small sample statements |
 | `.github/workflows/deploy.yml` | tests, builds and deploys the site |
 
@@ -143,6 +183,8 @@ Only needed when NWS boundaries change. `pip install pyshp`, then put these in o
 | `countries-10m.json` | npm package `world-atlas@2` |
 | `cities.pbf` | npm package `all-the-cities@3` |
 | `wfo.geojson` | https://mesonet.agron.iastate.edu/geojson/network/WFO.geojson |
+
+Then, with `pip install pyshp shapely`, run `python3 tools/build_regions.py THAT_FOLDER`.
 
 ---
 

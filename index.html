@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>NWS PNS and LSR Report Gridder</title>
-  <meta name="description" content="Pick an NWS forecast office and storm dates, then map and grid its public information statement and local storm report totals.">
+  <meta name="description" content="Pick NWS forecast offices or a region and storm dates, then map and grid its public information statement and local storm report totals.">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://mesonet.agron.iastate.edu https://elevation-tiles-prod.s3.amazonaws.com; img-src 'self' data: blob:; base-uri 'none'; form-action 'self'">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2308519c'/%3E%3Ccircle cx='8' cy='8' r='3.5' fill='%23ffff96'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles.css">
@@ -12,12 +12,12 @@
 <body>
   <header>
     <h1>NWS PNS and LSR Report Gridder</h1>
-    <p>Storm Totals Reported by a Forecast Office, Mapped and Gridded</p>
+    <p>Storm Totals From One Forecast Office or a Whole Region, Mapped and Gridded</p>
   </header>
 
   <main>
     <form id="query" class="panel">
-      <label class="wide">Forecast office
+      <label class="wide">Forecast office or region
         <select id="office" required></select>
       </label>
       <label>Storm start date
@@ -37,6 +37,14 @@
         <input type="checkbox" id="morning" checked>
         Include reports through noon the next day
       </label>
+      <div id="more" class="more">
+        <span class="hint">Also include:</span>
+        <span id="chips" class="chips"></span>
+        <select id="add" aria-label="Add another office"></select>
+        <button type="button" id="neighbors">Add neighboring offices</button>
+        <button type="button" id="alone" hidden>Remove all</button>
+      </div>
+      <p id="areanote" class="hint areanote" hidden></p>
       <div class="actions">
         <button type="submit" class="primary" id="go">Get reports</button>
         <button type="button" id="example">Try an example</button>
@@ -50,7 +58,7 @@
         <div id="elements" class="set" role="group" aria-label="What to map"></div>
         <label>View
           <select id="extent">
-            <option value="area">Forecast area</option>
+            <option value="area">Whole area</option>
             <option value="reports">All reports</option>
           </select>
         </label>
@@ -62,8 +70,9 @@
           </select>
         </label>
         <label class="check"><input type="checkbox" id="shading" checked>Shading</label>
+        <label class="check"><input type="checkbox" id="dots" checked>Dots</label>
         <label class="check"><input type="checkbox" id="values" checked>Values</label>
-        <label class="check"><input type="checkbox" id="clip" checked>Shade forecast area only</label>
+        <label class="check"><input type="checkbox" id="clip" checked>Shade selected area only</label>
         <button type="button" id="png">Save PNG</button>
         <button type="button" id="csv">Download CSV</button>
         <button type="button" id="restore" hidden></button>
@@ -107,6 +116,7 @@
       <div class="reports">
         <h2>Reports on the Map</h2>
         <div class="scroll"><table id="table"></table></div>
+        <p class="note" id="tablemore" hidden><span></span> <button type="button" id="showall">Show all</button></p>
       </div>
     </section>
   </main>

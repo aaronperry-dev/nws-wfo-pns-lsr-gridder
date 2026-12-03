@@ -100,9 +100,75 @@ function fit(ctx, text, width) {
   return text + "…";
 }
 
+/** Boxes already used on the map, filed by place so that thousands of dots stay quick to check. */
+function makeSpace(size = 40) {
+  const bins = new Map();
+  const visit = ([x0, y0, x1, y1], work) => {
+    for (let i = Math.floor(x0 / size); i <= Math.floor(x1 / size); i++) {
+      for (let j = Math.floor(y0 / size); j <= Math.floor(y1 / size); j++) if (work(i * 100003 + j)) return true;
+    }
+    return false;
+  };
+  return {
+    add(box) {
+      visit(box, key => {
+        if (!bins.has(key)) bins.set(key, []);
+        bins.get(key).push(box);
+        return false;
+      });
+      return box;
+    },
+    free(box) {
+      return !visit(box, key => bins.get(key)?.some(t => box[0] < t[2] && box[2] > t[0] && box[1] < t[3] && box[3] > t[1]));
+    },
+  };
+}
+
+/**
+ * Chooses which report dots to draw so that none covers another or a city name. The largest
+ * amount goes first, then the middle value of each small patch (so crowded places are neither
+ * overstated nor understated), then whatever still fits, and hollow "set aside" dots last.
+ * `spots` is [{x, y, p, out}]; sets `shown` on each. Reports the user left out always show.
+ */
+export function layoutDots(spots, spacing, blocked = () => false) {
+  const placed = new Map(), cellOf = v => Math.floor(v / spacing);
+  const clear = d => {
+    for (let i = cellOf(d.x) - 1; i <= cellOf(d.x) + 1; i++) {
+      for (let j = cellOf(d.y) - 1; j <= cellOf(d.y) + 1; j++) {
+        for (const o of placed.get(i * 100003 + j) || []) {
+          if ((o.x - d.x) ** 2 + (o.y - d.y) ** 2 < spacing * spacing) return false;
+        }
+      }
+    }
+    return true;
+  };
+  const put = d => {
+    d.shown = true;
+    const key = cellOf(d.x) * 100003 + cellOf(d.y);
+    if (!placed.has(key)) placed.set(key, []);
+    placed.get(key).push(d);
+  };
+  const consider = d => { if (!d.shown && clear(d) && !blocked(d)) put(d); };
+  for (const d of spots) d.shown = false;
+  for (const d of spots) if (d.out) put(d);
+  const used = spots.filter(d => !d.out && !d.p.early);
+  const largest = used.reduce((a, d) => (!a || d.p.value > a.p.value ? d : a), null);
+  if (largest && clear(largest)) put(largest);        // even where a city name would go
+  const patches = new Map();
+  for (const d of used) {
+    const key = cellOf(d.x) * 100003 + cellOf(d.y);
+    if (!patches.has(key)) patches.set(key, []);
+    patches.get(key).push(d);
+  }
+  for (const list of patches.values()) consider(list.sort((a, b) => a.p.value - b.p.value)[list.length >> 1]);
+  for (const d of used) consider(d);
+  for (const d of spots) if (d.p.early && !d.out) consider(d);
+  return spots;
+}
+
 /**
  * options: {office, base, points, excluded:Set, ramp, title, period, sourceLine,
- *           extent, smooth, shading, values, clip, method, terrain, fine, note}.
+ *           extent, smooth, shading, dots, values, clip, method, terrain, fine, note}.
  * A point with `early: true` is drawn hollow and takes no part in the shading.
  * Returns what hovering needs, with the fitted terrain trend and whether it was applied.
  */
@@ -111,7 +177,7 @@ export function drawMap(canvas, options) {
   const lonOf = longitude(office);
   const used = points.filter(p => !p.early && !excluded.has(p.key));
   const f = frame(office, points, options.extent, lonOf), total = HEAD + f.height + FOOT;
-  const ratio = 2;                                   // sharp on screen and in the saved image
+  const ratio = f.wide > 1500 ? 3 : 2;               // sharp on screen and in the saved image
   canvas.width = W * ratio;
   canvas.height = total * ratio;
   const ctx = canvas.getContext("2d");
@@ -135,6 +201,7 @@ export function drawMap(canvas, options) {
   const field = stations.length ? buildField(stations, {
     wide: f.wide, tall: f.tall, method: options.method, smooth: options.smooth,
     terrain: Boolean(options.terrain), fine: options.fine, elevation,
+    ground: options.terrain ? `${options.terrain.key} ${f.box}` : "",
   }) : null;
   const { grid = null, sd = null, nx = 0, ny = 0, cell = 1, trend = null, applied = false } = field || {};
   if (grid && options.shading) {
@@ -156,60 +223,89 @@ export function drawMap(canvas, options) {
     ctx.drawImage(layer, 0, HEAD, nx * cell * f.scale, ny * cell * f.scale);
     ctx.restore();
   }
-  outline(ctx, f, base.counties); ctx.strokeStyle = "#00000030"; ctx.lineWidth = 0.7; ctx.stroke();
-  outline(ctx, f, base.foreign); ctx.strokeStyle = "#00000055"; ctx.stroke();
-  coast(ctx, f, base.states, "#333", 1.1);
-  coast(ctx, f, base.area, "#000", 1.8);
+  // on very wide maps counties would be a grey mesh and heavy borders would hide the shading
+  const broad = f.wide > 2000;
+  if (f.wide <= 1200) {
+    outline(ctx, f, base.counties); ctx.strokeStyle = "#00000030"; ctx.lineWidth = 0.7; ctx.stroke();
+  }
+  outline(ctx, f, base.foreign); ctx.strokeStyle = "#00000055"; ctx.lineWidth = 0.7; ctx.stroke();
+  coast(ctx, f, base.states, "#333", broad ? 0.7 : 1.1);
+  coast(ctx, f, base.area, "#000", broad ? 1.1 : 1.8);
 
-  // city names, largest first, skipping any that would collide
+  // Space is handed out in order: report dots the user must see, city names, the other dots,
+  // then amounts. Nothing is drawn on top of something placed before it.
+  const radiusPx = points.length > 2500 ? 2.2 : points.length > 600 ? 2.8 : 3.6;
+  const spacing = points.length > 2500 ? 11 : points.length > 600 ? 10 : 2 * radiusPx + 1.5;
+  const showDots = options.dots !== false;
+  const dots = [];
+  for (const p of points) {
+    const [x, y] = f.px(p.lon, p.lat);
+    if (x >= 0 && x <= W && y >= HEAD && y <= HEAD + f.height) dots.push({ x, y, p, out: excluded.has(p.key) });
+  }
+  const around = (d, r) => [d.x - r, d.y - r, d.x + r, d.y + r];
+  const taken = makeSpace(), important = makeSpace();
+  const largest = dots.reduce((a, d) => (d.p.early || d.out || (a && a.p.value >= d.p.value) ? a : d), null);
+  for (const d of dots) if (d.out || (showDots && d === largest)) important.add(around(d, radiusPx + 1));
+
+  // city names, largest first, on whichever side of the town is free
   ctx.font = "12px system-ui,sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
-  const taken = [];
-  const free = box => !taken.some(t => box[0] < t[2] && box[2] > t[0] && box[1] < t[3] && box[3] > t[1]);
-  let named = 0;
+  const apart = makeSpace(), cities = [];
   for (const [name, lat, lon] of base.cities) {
-    if (named >= 22) break;
+    if (cities.length >= 22) break;
     const [x, y] = f.raw(lon, lat);
-    const box = [x - 3, y - 3, x + 6 + ctx.measureText(name).width, y + 15];
-    if (x < 4 || y < HEAD + 4 || box[2] > W - 4 || box[3] > HEAD + f.height - 4) continue;
-    if (!free([box[0] - 26, box[1] - 18, box[2] + 26, box[3] + 18])) continue;
-    taken.push(box);
-    named++;
-    ctx.fillStyle = "#222"; ctx.fillRect(x - 2, y - 2, 4, 4);
-    halo(ctx, name, x + 5, y + 8, "#333");
+    if (x < 4 || x > W - 4 || y < HEAD + 4 || y > HEAD + f.height - 4) continue;
+    const wide = ctx.measureText(name).width;
+    for (const [tx, ty] of [[x + 5, y + 8], [x + 5, y - 8], [x - 5 - wide, y + 8], [x - 5 - wide, y - 8]]) {
+      const text = [tx - 1, ty - 7, tx + wide + 1, ty + 7], mark = [x - 3, y - 3, x + 3, y + 3];
+      if (text[0] < 2 || text[2] > W - 2 || text[1] < HEAD + 2 || text[3] > HEAD + f.height - 2) continue;
+      const spread = [text[0] - 26, text[1] - 18, text[2] + 26, text[3] + 18];
+      if (!apart.free(spread) || !important.free(text) || !important.free(mark)) continue;
+      apart.add(text); taken.add(text); taken.add(mark);
+      cities.push([name, x, y, tx, ty]);
+      break;
+    }
   }
 
-  const dots = [];
-  const radiusPx = points.length > 600 ? 2.8 : 3.6;
-  ctx.font = "bold 11px system-ui,sans-serif";
-  // largest first, so crowded labels keep the larger amounts
-  for (const p of [...points].sort((a, b) => b.value - a.value)) {
-    const [x, y] = f.px(p.lon, p.lat);
-    if (x < 0 || x > W || y < HEAD || y > HEAD + f.height) continue;
-    const out = excluded.has(p.key);
-    dots.push({ x, y, p, out });
-    if (p.early) {                       // hollow: seen on the map, not used
-      ctx.beginPath(); ctx.arc(x, y, radiusPx, 0, 7);
-      ctx.fillStyle = "#ffffffb0"; ctx.fill();
-      ctx.strokeStyle = "#444"; ctx.lineWidth = 1.1; ctx.stroke();
-      continue;
-    }
-    if (out) {
+  layoutDots(dots, spacing, d => !taken.free(around(d, radiusPx)));
+  for (const [name, x, y, tx, ty] of cities) {
+    ctx.fillStyle = "#222"; ctx.fillRect(x - 2, y - 2, 4, 4);
+    halo(ctx, name, tx, ty, "#333");
+  }
+
+  if (!showDots) for (const d of dots) d.shown = d.out;
+  let drawn = 0;
+  for (const d of dots) {
+    if (!d.shown) continue;
+    const { x, y, p } = d;
+    drawn++;
+    taken.add(around(d, radiusPx));
+    if (d.out) {
       ctx.strokeStyle = "#555"; ctx.lineWidth = 1.5; ctx.beginPath();
       ctx.moveTo(x - 4, y - 4); ctx.lineTo(x + 4, y + 4); ctx.moveTo(x + 4, y - 4); ctx.lineTo(x - 4, y + 4);
       ctx.stroke();
       continue;
     }
     ctx.beginPath(); ctx.arc(x, y, radiusPx, 0, 7);
-    ctx.fillStyle = p.value > 0 ? shade(p.value, steps, 0) : "#fff"; ctx.fill();
-    ctx.strokeStyle = "#111"; ctx.lineWidth = 0.9; ctx.stroke();
-    if (!options.values) continue;
-    const text = showAmount(p.value), wide = ctx.measureText(text).width;
-    for (const [dx, dy] of [[5, -7], [5, 8], [-5 - wide, -7], [-5 - wide, 8]]) {
-      const box = [x + dx, y + dy - 6, x + dx + wide, y + dy + 5];
-      if (!free(box)) continue;
-      taken.push(box);
-      halo(ctx, text, x + dx, y + dy);
-      break;
+    // hollow: seen on the map, not used
+    ctx.fillStyle = p.early ? "#ffffffb0" : p.value > 0 ? shade(p.value, steps, 0) : "#fff";
+    ctx.fill();
+    ctx.strokeStyle = p.early ? "#444" : "#111";
+    ctx.lineWidth = radiusPx < 3 ? 0.6 : p.early ? 1.1 : 0.9;
+    ctx.stroke();
+  }
+  if (showDots && options.values) {
+    // beside shown dots only, largest first so crowded places keep the larger amounts
+    ctx.font = "bold 11px system-ui,sans-serif";
+    for (const { x, y, p, out, shown } of [...dots].sort((a, b) => b.p.value - a.p.value)) {
+      if (!shown || out || p.early) continue;
+      const text = showAmount(p.value), wide = ctx.measureText(text).width, r = radiusPx + 1.5;
+      for (const [tx, ty] of [[x + r, y - 7], [x + r, y + 7], [x - r - wide, y - 7], [x - r - wide, y + 7]]) {
+        const box = [tx - 1, ty - 6, tx + wide + 1, ty + 5];
+        if (box[0] < 1 || box[2] > W - 1 || box[1] < HEAD + 1 || box[3] > HEAD + f.height - 1 || !taken.free(box)) continue;
+        taken.add(box);
+        halo(ctx, text, tx, ty);
+        break;
+      }
     }
   }
   ctx.restore();
@@ -220,8 +316,12 @@ export function drawMap(canvas, options) {
   const note = (options.note || "Unofficial · Shading Is an Estimate") + (applied ? " · Terrain-Adjusted" : "");
   ctx.font = "13px system-ui,sans-serif";
   const reserved = ctx.measureText(note).width + 30;
-  ctx.fillStyle = "#111"; ctx.font = "bold 20px system-ui,sans-serif";
-  ctx.fillText(fit(ctx, options.title, W - reserved - 12), 12, 26);
+  ctx.fillStyle = "#111";
+  const countWidth = ctx.measureText(count).width + 30;
+  let size = 20;
+  do ctx.font = `bold ${size}px system-ui,sans-serif`;
+  while (ctx.measureText(options.title).width > W - countWidth - 12 && --size > 14);
+  ctx.fillText(fit(ctx, options.title, W - countWidth - 12), 12, 26);
   ctx.font = "13px system-ui,sans-serif";
   ctx.fillText(fit(ctx, options.period, W - reserved - 12), 12, 45);
   ctx.textAlign = "right";
@@ -239,6 +339,11 @@ export function drawMap(canvas, options) {
   ctx.strokeStyle = "#0006"; ctx.strokeRect(12, top, items.length * step, 13);
   ctx.font = "11px system-ui,sans-serif";
   ctx.fillStyle = "#111"; ctx.fillText("Inches", 20 + items.length * step, top + 11);
+  if (showDots && drawn < dots.length) {
+    ctx.textAlign = "right"; ctx.fillStyle = "#555";
+    ctx.fillText(`${drawn} of ${dots.length} Report Dots Shown to Prevent Overlap`, W - 12, top + 11);
+    ctx.textAlign = "left"; ctx.fillStyle = "#111";
+  }
   ctx.fillText(CREDIT, 12, top + 46);
   ctx.textAlign = "right"; ctx.fillStyle = "#555";
   ctx.fillText(options.sourceLine, W - 12, top + 46);
@@ -253,10 +358,12 @@ export function probe(canvas, view, event) {
   const x = ((event.clientX - r.left) * view.width) / r.width;
   const y = ((event.clientY - r.top) * view.total) / r.height;
   const limit = 9 * Math.max(1, view.width / r.width);
-  let best = null, dist = limit * limit;
+  let best = null, dist = limit * limit, drawnToo = false;
   for (const d of view.dots) {
     const k = (d.x - x) ** 2 + (d.y - y) ** 2;
-    if (k < dist) { best = d; dist = k; }
+    // a drawn dot within reach wins over a closer report that is not drawn
+    const better = d.shown === drawnToo ? k < dist : d.shown && k < limit * limit;
+    if (better) { best = d; dist = k; drawnToo = d.shown; }
   }
   let estimate = null, spread = null;
   const { f, grid, sd, nx, ny, cell, head } = view;

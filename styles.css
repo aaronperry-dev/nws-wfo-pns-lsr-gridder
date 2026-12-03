@@ -21,6 +21,10 @@ a { color: var(--accent); }
 .panel label.check { flex-direction: row; align-items: center; font-weight: 400; min-height: 36px; }
 .hint { font-weight: 400; color: var(--dim); }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; grid-column: 1 / -1; }
+.more { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; grid-column: 1 / -1; font-size: 13px; }
+.chips { display: contents; }
+.chips button { padding: 3px 8px; border-radius: 999px; }
+.areanote { grid-column: 1 / -1; margin: 0; font-size: 13px; }
 input, select, button { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line);
   border-radius: 6px; padding: 6px 10px; max-width: 100%; }
 input[type="checkbox"] { padding: 0; }

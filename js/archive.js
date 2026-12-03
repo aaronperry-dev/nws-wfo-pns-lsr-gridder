@@ -5,43 +5,174 @@ const IEM = "https://mesonet.agron.iastate.edu";
 const DAY = 86400000;
 // final statements often come out a day or more after the storm ends
 export const PNS_LAG_DAYS = 3;
-const PNS_LIMIT = 500;
+// the most rows each service returns for one request
+const PNS_LIMIT = 9999;
+const LSR_LIMIT = 10000;
+// Statements for every office fit one request. Storm reports for the whole country do not,
+// so very large areas are asked for in a few parts.
+const LSR_GROUP = 30;
+// How the archive is treated. It limits only its busiest service (to one request a second per
+// address); the two used here are kept at least that gentle: requests to one service start a
+// second or more apart, no more than two are in flight, and a refusal pauses that service.
+export const limits = { gap: 1000, atOnce: 2, pause: 5000, tries: 3, keepRecent: 60000, kept: 24 };
+const SHORTEST = 6 * 3600000;           // smallest slice of time a full response is split into
 
 const stamp = ms => new Date(ms).toISOString().slice(0, 16) + "Z";
+const codes = (offices, key) => [].concat(offices).map(o => encodeURIComponent(o[key]));
 
-export function lsrUrl(office, from, to) {
+export function lsrUrl(offices, from, to) {
   const compact = ms => new Date(ms).toISOString().replace(/\D/g, "").slice(0, 12);
-  return `${IEM}/geojson/lsr.geojson?sts=${compact(from)}&ets=${compact(to)}&wfos=${encodeURIComponent(office.lsr)}`;
+  return `${IEM}/geojson/lsr.geojson?sts=${compact(from)}&ets=${compact(to)}&wfos=${codes(offices, "lsr").join(",")}`;
 }
 
-export function pnsUrl(office, from, to) {
-  return `${IEM}/cgi-bin/afos/retrieve.py?pil=PNS${encodeURIComponent(office.id)}`
+export function pnsUrl(offices, from, to) {
+  return `${IEM}/cgi-bin/afos/retrieve.py?pil=${codes(offices, "id").map(c => `PNS${c}`).join(",")}`
     + `&sdate=${stamp(from)}&edate=${stamp(to + PNS_LAG_DAYS * DAY)}&limit=${PNS_LIMIT}&fmt=text`;
 }
 
 export const productUrl = id => `${IEM}/p.php?pid=${encodeURIComponent(id)}`;
 
-async function get(url, signal) {
-  const response = await fetch(url, { signal });
-  if (!response.ok) throw new Error(`the archive answered ${response.status}`);
-  return response;
-}
+const pause = (ms, signal) => new Promise((done, stop) => {
+  const timer = setTimeout(done, ms);
+  signal?.addEventListener("abort", () => { clearTimeout(timer); stop(signal.reason); }, { once: true });
+});
 
-export async function fetchLsr(office, window, signal) {
-  const data = await (await get(lsrUrl(office, window.from, window.to), signal)).json();
-  return parseLsr(data);
+/** One queue per archive service: spaced starts, a few in flight, shared pauses. */
+function makeQueue() {
+  let running = 0, nextStart = 0;
+  const waiting = [];
+  return {
+    hold(ms) { nextStart = Math.max(nextStart, Date.now() + ms); },
+    async run(task, signal) {
+      while (running >= limits.atOnce) await new Promise(free => waiting.push(free));
+      running++;
+      try {
+        for (;;) {
+          signal?.throwIfAborted();
+          const wait = nextStart - Date.now();
+          if (wait <= 0) break;
+          await pause(wait, signal);
+        }
+        nextStart = Date.now() + limits.gap;
+        return await task();
+      } finally {
+        running--;
+        waiting.shift()?.();
+      }
+    },
+  };
 }
+const queues = { lsr: makeQueue(), pns: makeQueue() };
 
-export async function fetchPns(office, window, signal) {
-  const text = await (await get(pnsUrl(office, window.from, window.to), signal)).text();
-  const reports = [], products = [];
-  const all = splitProducts(text);
-  for (const body of all) {
-    const parsed = parsePns(body, office.tz);
-    const inWindow = parsed.reports.filter(r => r.time >= window.from && r.time < window.to);
-    for (const r of parsed.reports) reports.push(r);
-    products.push({ ...parsed.info, mapped: inWindow.length });
+// answers already received, so repeating or revisiting a search asks the archive for nothing
+const kept = new Map();
+export const clearCache = () => kept.clear();
+
+/**
+ * One answer from the archive, from the cache when possible. `settled` says the period is old
+ * enough that the answer will not change; otherwise it is kept only briefly.
+ */
+async function get(service, url, signal, read, settled) {
+  const hit = kept.get(url);
+  if (hit && (hit.settled || Date.now() - hit.at < limits.keepRecent)) return hit.value;
+  const queue = queues[service];
+  for (let attempt = 1; ; attempt++) {
+    let busy = false;
+    try {
+      const value = await queue.run(async () => {
+        const response = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(120000)].filter(Boolean)) });
+        if (response.ok) return read(response);
+        busy = response.status === 429 || response.status >= 500;
+        if (busy) queue.hold(limits.pause * attempt);
+        throw new Error(response.status === 429 ? "the archive asked for fewer requests"
+          : `the archive answered ${response.status}`);
+      }, signal);
+      kept.delete(url);
+      kept.set(url, { value, settled, at: Date.now() });
+      if (kept.size > limits.kept) kept.delete(kept.keys().next().value);
+      return value;
+    } catch (error) {
+      // a refusal without the usual headers reaches the page as a network error
+      if (!busy && error instanceof TypeError) queue.hold(limits.pause * attempt);
+      else if (!busy) throw error;
+      if (signal?.aborted || attempt >= limits.tries) throw error;
+    }
   }
-  products.sort((a, b) => (b.issued || 0) - (a.issued || 0));
-  return { reports, products, truncated: all.length >= PNS_LIMIT };
+}
+
+const isSettled = window => window.to + (PNS_LAG_DAYS + 1) * DAY < Date.now();
+
+const grouped = (list, size) => Array.from({ length: Math.ceil(list.length / size) },
+                                           (_, i) => list.slice(i * size, (i + 1) * size));
+
+/**
+ * Asks about offices in groups. A response that comes back full is asked for again in halves.
+ * A group that fails is listed in `failed`; only when all fail is the error thrown.
+ */
+async function inGroups(offices, size, window, signal, progress, request) {
+  const groups = grouped([].concat(offices), size), failed = [];
+  let done = 0, truncated = false, worst = null;
+  async function ask(group, from, to) {
+    const full = await request(group, from, to);
+    if (!full) return;
+    if (group.length > 1) {
+      const half = Math.ceil(group.length / 2);
+      await ask(group.slice(0, half), from, to);
+      await ask(group.slice(half), from, to);
+    } else if (to - from > SHORTEST) {
+      const middle = from + Math.floor((to - from) / 2);
+      await ask(group, from, middle);
+      await ask(group, middle, to);
+    } else truncated = true;
+  }
+  progress?.(0, groups.length);
+  await Promise.all(groups.map(async group => {
+    try {
+      await ask(group, window.from, window.to);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      worst = error;
+      failed.push(...group.map(o => o.id));
+    }
+    progress?.(++done, groups.length);
+  }));
+  if (worst && failed.length === [].concat(offices).length) throw worst;
+  return { failed, truncated };
+}
+
+export async function fetchLsr(offices, window, signal, progress) {
+  const reports = [];
+  const settled = isSettled(window);
+  const status = await inGroups(offices, LSR_GROUP, window, signal, progress, async (group, from, to) => {
+    const data = await get("lsr", lsrUrl(group, from, to), signal, r => r.json(), settled);
+    const full = (data.features || []).length >= LSR_LIMIT;
+    if (!full || (group.length === 1 && to - from <= SHORTEST)) {
+      for (const r of parseLsr(data)) reports.push(r);
+    }
+    return full;
+  });
+  return { reports, ...status };
+}
+
+/** `keep` says which reports count towards a statement's "mapped" number. */
+export async function fetchPns(offices, window, signal, progress, keep = () => true) {
+  const reports = [], products = new Map();
+  const settled = isSettled(window);
+  const status = await inGroups(offices, [].concat(offices).length, window, signal, progress, async (group, from, to) => {
+    // halves of a split overlap by the lag, so each statement is kept once
+    const text = await get("pns", pnsUrl(group, from, to), signal, r => r.text(), settled);
+    const all = splitProducts(text);
+    for (const body of all) {
+      const issuer = /^PNS([A-Z]{3})\s*$/m.exec(body)?.[1];
+      const office = group.find(o => o.id === issuer) || group[0];
+      const parsed = parsePns(body, office.tz);
+      const key = parsed.info.id || body;
+      if (products.has(key)) continue;
+      const inWindow = parsed.reports.filter(r => r.time >= window.from && r.time < window.to && keep(r));
+      for (const r of parsed.reports) reports.push(r);
+      products.set(key, { ...parsed.info, office: office.id, mapped: inWindow.length });
+    }
+    return all.length >= PNS_LIMIT;
+  });
+  return { reports, products: [...products.values()].sort((a, b) => (b.issued || 0) - (a.issued || 0)), ...status };
 }

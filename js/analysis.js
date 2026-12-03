@@ -7,6 +7,7 @@ const KRIGE_REACH = 40;                // km from a report that kriged shading m
 // Share of the fitted report-to-report noise that kriging smooths away. Half follows the
 // reports much more closely than all of it, with almost no change in leave-one-out error.
 const KRIGE_NOISE = 0.5;
+const VARIOGRAM_SAMPLE = 3000;
 // A Barnes estimate stays within the range of the reports this close (km), or of the nearest few.
 const LIMIT_KM = 30, LIMIT_NEAREST = 4;
 
@@ -74,10 +75,13 @@ export function fitTrend(stations) {
 export function fitVariogram(stations, value = s => s.v) {
   const edges = [0, 5, 10, 15, 20, 30, 40, 55, 70, 90, 120];
   const sum = new Array(10).fill(0), dist = new Array(10).fill(0), count = new Array(10).fill(0);
+  // for thousands of reports, pairs from an even sample of them are plenty
+  const every = Math.max(1, Math.ceil(stations.length / VARIOGRAM_SAMPLE));
   const values = stations.map(value);
-  for (let i = 0; i < stations.length; i++) {
+  for (let i = 0; i < stations.length; i += every) {
     for (let j = i + 1; j < stations.length; j++) {
-      const d = Math.hypot(stations[i].x - stations[j].x, stations[i].y - stations[j].y);
+      const dx = stations[i].x - stations[j].x, dy = stations[i].y - stations[j].y;
+      const d = Math.sqrt(dx * dx + dy * dy);
       if (d >= 120) continue;
       let b = 0;
       while (d >= edges[b + 1]) b++;
@@ -122,70 +126,110 @@ function krigingModel(stations, value) {
   return { ...fitted, noise: fitted.nugget, nugget: KRIGE_NOISE * fitted.nugget };
 }
 
+/** Moves the `k` smallest [distance, index] pairs to the front, in order, and returns them. */
+function nearestOf(list, k) {
+  let low = 0, high = list.length - 1;
+  while (low < high) {                       // quickselect: no need to sort what is thrown away
+    const pivot = list[(low + high) >> 1][0];
+    let i = low, j = high;
+    while (i <= j) {
+      while (list[i][0] < pivot) i++;
+      while (list[j][0] > pivot) j--;
+      if (i <= j) { const t = list[i]; list[i++] = list[j]; list[j--] = t; }
+    }
+    if (k - 1 <= j) high = j; else if (k - 1 >= i) low = i; else break;
+  }
+  return list.slice(0, k).sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+}
+
+// Math.hypot is many times slower than this in the loops below
+const distance = (dx, dy) => Math.sqrt(dx * dx + dy * dy);
+
 function neighbourFinder(stations, size = 20) {
   const bins = new Map();
   stations.forEach((s, i) => {
-    const key = `${Math.floor(s.x / size)},${Math.floor(s.y / size)}`;
+    const a = Math.floor(s.x / size), b = Math.floor(s.y / size), key = a * 100003 + b;
     if (!bins.has(key)) bins.set(key, []);
     bins.get(key).push(i);
   });
   return (x, y, k, skip = -1) => {
     const ci = Math.floor(x / size), cj = Math.floor(y / size), found = [];
     const wanted = Math.min(k, stations.length - (skip >= 0 ? 1 : 0));
-    const closest = list => list.sort((p, q) => p[0] - q[0]).slice(0, wanted);
+    const add = (list, i) => { if (i !== skip) list.push([distance(stations[i].x - x, stations[i].y - y), i]); };
     // widely scattered reports make the ring search slow: look at every station instead
-    const everyone = () => closest(stations.flatMap((s, i) => (i === skip ? [] : [[Math.hypot(s.x - x, s.y - y), i]])));
+    const everyone = () => {
+      const all = [];
+      for (let i = 0; i < stations.length; i++) add(all, i);
+      return nearestOf(all, wanted);
+    };
     if (stations.length <= 2 * k) return everyone();
     for (let ring = 0; ring <= 8; ring++) {
       for (let a = ci - ring; a <= ci + ring; a++) {
         const step = a === ci - ring || a === ci + ring ? 1 : 2 * ring || 1;
         for (let b = cj - ring; b <= cj + ring; b += step) {
-          for (const i of bins.get(`${a},${b}`) || []) {
-            if (i !== skip) found.push([Math.hypot(stations[i].x - x, stations[i].y - y), i]);
-          }
+          const list = bins.get(a * 100003 + b);
+          if (list) for (const i of list) add(found, i);
         }
       }
       if (found.length < wanted) continue;
-      const best = closest(found.slice());
+      const best = nearestOf(found, wanted);
       // anything in a further ring is at least ring * size away
       if (best[wanted - 1][0] <= ring * size) return best;
     }
+    // in a huge report set, an empty corner makes do with what is within 160 km
+    if (stations.length > 2000 && found.length >= 8) return nearestOf(found, Math.min(wanted, found.length));
     return everyone();
   };
 }
 
+// work space for the kriging systems, reused for every node of the grid
+const factor = new Float64Array(NEIGHBOURS * NEIGHBOURS), px = new Float64Array(NEIGHBOURS), py = new Float64Array(NEIGHBOURS);
+const covariance = new Float64Array(NEIGHBOURS), solved = new Float64Array(NEIGHBOURS), ones = new Float64Array(NEIGHBOURS);
+
+/** Solves L L' y = y in place, L being the lower triangle in `factor`. */
+function solveFactored(y, n) {
+  for (let i = 0; i < n; i++) {
+    let v = y[i];
+    for (let k = 0, row = i * n; k < i; k++) v -= factor[row + k] * y[k];
+    y[i] = v / factor[i * n + i];
+  }
+  for (let i = n - 1; i >= 0; i--) {
+    let v = y[i];
+    for (let k = i + 1; k < n; k++) v -= factor[k * n + i] * y[k];
+    y[i] = v / factor[i * n + i];
+  }
+}
+
 /** Ordinary kriging weights at one point, plus the standard deviation of the estimate. */
 function krigeWeights(stations, near, { nugget, noise, sill, range }) {
-  const n = near.length, L = Array.from({ length: n }, () => new Float64Array(n));
-  const cov = d => sill * Math.exp(-d / range);
+  const n = near.length;
+  for (let i = 0; i < n; i++) {
+    const s = stations[near[i][1]];
+    px[i] = s.x;
+    py[i] = s.y;
+    covariance[i] = solved[i] = sill * Math.exp(-near[i][0] / range);
+    ones[i] = 1;
+  }
   for (let i = 0; i < n; i++) {                              // Cholesky factor of the covariances
-    const a = stations[near[i][1]];
     for (let j = 0; j <= i; j++) {
-      const b = stations[near[j][1]];
-      let v = cov(Math.hypot(a.x - b.x, a.y - b.y)) + (i === j ? nugget : 0);
-      for (let k = 0; k < j; k++) v -= L[i][k] * L[j][k];
-      L[i][j] = i === j ? Math.sqrt(Math.max(v, 1e-9)) : v / L[j][j];
+      let v = sill * Math.exp(-distance(px[i] - px[j], py[i] - py[j]) / range) + (i === j ? nugget : 0);
+      for (let k = 0; k < j; k++) v -= factor[i * n + k] * factor[j * n + k];
+      factor[i * n + j] = i === j ? Math.sqrt(v > 1e-9 ? v : 1e-9) : v / factor[j * n + j];
     }
   }
-  const back = rhs => {
-    const y = Float64Array.from(rhs);
-    for (let i = 0; i < n; i++) {
-      for (let k = 0; k < i; k++) y[i] -= L[i][k] * y[k];
-      y[i] /= L[i][i];
-    }
-    for (let i = n - 1; i >= 0; i--) {
-      for (let k = i + 1; k < n; k++) y[i] -= L[k][i] * y[k];
-      y[i] /= L[i][i];
-    }
-    return y;
-  };
-  const c = near.map(([d]) => cov(d));
-  const a = back(c), b = back(new Array(n).fill(1));
-  const mu = (a.reduce((s, v) => s + v, 0) - 1) / b.reduce((s, v) => s + v, 0);
-  const weights = a.map((v, i) => v - mu * b[i]);
+  solveFactored(solved, n);
+  solveFactored(ones, n);
+  let total = 0, unit = 0;
+  for (let i = 0; i < n; i++) { total += solved[i]; unit += ones[i]; }
+  const mu = (total - 1) / unit, weights = new Array(n);
+  let explained = 0, squares = 0;
+  for (let i = 0; i < n; i++) {
+    const w = weights[i] = solved[i] - mu * ones[i];
+    explained += w * covariance[i];
+    squares += w * w;
+  }
   // the stated uncertainty still counts all of the measured noise
-  const variance = sill - weights.reduce((s, w, i) => s + w * c[i], 0) - mu
-    + (noise - nugget) * weights.reduce((s, w) => s + w * w, 0);
+  const variance = sill - explained - mu + (noise - nugget) * squares;
   return { weights, sd: Math.sqrt(Math.max(0, variance)) };
 }
 
@@ -200,7 +244,7 @@ function krigeGrid(stations, value, model, { nx, ny, cell }) {
     const ci = Math.floor(s.x / cell), cj = Math.floor(s.y / cell);
     for (let j = Math.max(0, cj - r); j <= Math.min(ny - 1, cj + r); j++) {
       for (let i = Math.max(0, ci - r); i <= Math.min(nx - 1, ci + r); i++) {
-        if (covered[j * nx + i] || Math.hypot((i + 0.5) * cell - s.x, (j + 0.5) * cell - s.y) > KRIGE_REACH) continue;
+        if (covered[j * nx + i] || distance((i + 0.5) * cell - s.x, (j + 0.5) * cell - s.y) > KRIGE_REACH) continue;
         covered[j * nx + i] = 1;
         const a = Math.floor(i / step), b = Math.floor(j / step);
         for (const [di, dj] of [[0, 0], [1, 0], [0, 1], [1, 1]]) needed[(b + dj) * cols + a + di] = 1;
@@ -284,7 +328,24 @@ function limiter(stations, values) {
  * Returns {grid, sd, nx, ny, cell, trend, applied}. The terrain effect is applied only
  * when it can be told apart from zero.
  */
+// the last few fields, so that switching dots, labels or shading recomputes nothing
+const fields = new Map();
+
 export function buildField(stations, options) {
+  const { wide, tall, method, smooth, terrain, fine, elevation, ground = "" } = options;
+  // `ground` names the elevation data in use; without a name an elevation field is not kept
+  if (terrain && elevation && !ground) return computeField(stations, options);
+  const key = JSON.stringify([wide, tall, method, method === "kriging" ? "" : smooth, Boolean(terrain && elevation),
+                              fine, ground, stations.map(s => [s.x, s.y, s.v, s.z])]);
+  const found = fields.get(key);
+  fields.delete(key);
+  const field = found || computeField(stations, options);
+  fields.set(key, field);
+  if (fields.size > 4) fields.delete(fields.keys().next().value);
+  return field;
+}
+
+function computeField(stations, options) {
   const { wide, tall, method, smooth, elevation } = options;
   const shape = size => ({ cell: size, nx: Math.ceil(wide / size), ny: Math.ceil(tall / size) });
   const base = shape(Math.max(1.5, wide / 360));
@@ -335,12 +396,22 @@ export function buildField(stations, options) {
 /** Barnes estimate of each target from all the other stations. Linear, so any value works. */
 function barnesWithout(stations, targets, values, length, reach) {
   const k1 = length * length, k2 = 0.4 * k1;
-  const near = stations.map((a, i) => {
+  const bins = new Map(), column = s => Math.floor(s.x / reach), line = s => Math.floor(s.y / reach);
+  stations.forEach((s, i) => {
+    const key = `${column(s)},${line(s)}`;
+    if (!bins.has(key)) bins.set(key, []);
+    bins.get(key).push(i);
+  });
+  const near = stations.map(a => {
     const list = [];
-    stations.forEach((b, j) => {
-      const d = (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
-      if (d <= reach * reach) list.push([j, d]);
-    });
+    for (let di = -1; di <= 1; di++) {
+      for (let dj = -1; dj <= 1; dj++) {
+        for (const j of bins.get(`${column(a) + di},${line(a) + dj}`) || []) {
+          const d = (a.x - stations[j].x) ** 2 + (a.y - stations[j].y) ** 2;
+          if (d <= reach * reach) list.push([j, d]);
+        }
+      }
+    }
     return list;
   });
   const W = near.map(list => list.reduce((s, [, d]) => s + Math.exp(-d / k1), 0));

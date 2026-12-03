@@ -5,6 +5,8 @@ import { showAmount } from "./reports.js";
 
 export const CREDIT = "Data compiled and map created by Aaron Perry (aaronperry-dev.github.io)";
 const W = 900, HEAD = 54, FOOT = 62;
+const LAND = "#fbfbf8";              // inside the area: shaded, nothing or under a trace
+const NO_DATA = "#c8c8c3";           // inside the area: no report near enough to estimate from
 
 function frame(office, points, extent, lonOf) {
   let [west, south, east, north] = office.bounds;
@@ -81,10 +83,19 @@ function ringWidth(f, ring) {
 
 /** Strokes boundaries, with a hairline around islands that a heavy line would fill in. */
 function coast(ctx, f, rings, color, width) {
+  ctx.lineJoin = "round";                    // sharp corners turn a ragged coast into spikes
   const small = [], large = [];
   for (const ring of rings) (ringWidth(f, ring) < 8 ? small : large).push(ring);
   outline(ctx, f, large); ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke();
   outline(ctx, f, small); ctx.strokeStyle = "#0008"; ctx.lineWidth = 0.4; ctx.stroke();
+}
+
+/** The mark for a report that is shown but not used. */
+function setAside(ctx, x, y, r) {
+  const d = r + 0.8;
+  ctx.beginPath(); ctx.moveTo(x, y - d); ctx.lineTo(x + d, y); ctx.lineTo(x, y + d); ctx.lineTo(x - d, y); ctx.closePath();
+  ctx.fillStyle = "#fff"; ctx.fill();
+  ctx.strokeStyle = "#555"; ctx.lineWidth = r < 3 ? 0.7 : 1.2; ctx.stroke();
 }
 
 function halo(ctx, text, x, y, fill = "#000", width = 3) {
@@ -127,7 +138,7 @@ function makeSpace(size = 40) {
 /**
  * Chooses which report dots to draw so that none covers another or a city name. The largest
  * amount goes first, then the middle value of each small patch (so crowded places are neither
- * overstated nor understated), then whatever still fits, and hollow "set aside" dots last.
+ * overstated nor understated), then whatever still fits, and "set aside" reports last.
  * `spots` is [{x, y, p, out}]; sets `shown` on each. Reports the user left out always show.
  */
 export function layoutDots(spots, spacing, blocked = () => false) {
@@ -168,8 +179,8 @@ export function layoutDots(spots, spacing, blocked = () => false) {
 
 /**
  * options: {office, base, points, excluded:Set, ramp, title, period, sourceLine,
- *           extent, smooth, shading, dots, values, clip, method, terrain, fine, note}.
- * A point with `early: true` is drawn hollow and takes no part in the shading.
+ *           extent, smooth, shading, keep, dots, values, clip, method, terrain, fine, note}.
+ * A point with `early: true` is drawn as a diamond and takes no part in the shading.
  * Returns what hovering needs, with the fitted terrain trend and whether it was applied.
  */
 export function drawMap(canvas, options) {
@@ -200,22 +211,42 @@ export function drawMap(canvas, options) {
   });
   const field = stations.length ? buildField(stations, {
     wide: f.wide, tall: f.tall, method: options.method, smooth: options.smooth,
-    terrain: Boolean(options.terrain), fine: options.fine, elevation,
+    terrain: Boolean(options.terrain), fine: options.fine, keep: options.keep, elevation,
     ground: options.terrain ? `${options.terrain.key} ${f.box}` : "",
   }) : null;
-  const { grid = null, sd = null, nx = 0, ny = 0, cell = 1, trend = null, applied = false } = field || {};
-  if (grid && options.shading) {
+  const { grid = null, sd = null, nx = 0, ny = 0, cell = 1, trend = null, applied = false, kept = 0 } = field || {};
+  const shaded = Boolean(grid && options.shading);
+  // which reports fall in each pixel, for pointing at the map
+  const cells = new Map();
+  if (grid) {
+    for (const p of used) {
+      const [x, y] = f.km(p.lon, p.lat), i = Math.floor(x / cell), j = Math.floor(y / cell);
+      if (i < 0 || j < 0 || i >= nx || j >= ny) continue;
+      if (!cells.has(j * nx + i)) cells.set(j * nx + i, []);
+      cells.get(j * nx + i).push(p);
+    }
+  }
+  if (shaded) {
+    // grey wherever there is no estimate; the shading, drawn next, covers everywhere else
+    outline(ctx, f, base.area); ctx.fillStyle = NO_DATA; ctx.fill("evenodd");
     // one pixel per cell, then scaled up without blurring
     const layer = document.createElement("canvas");
     layer.width = nx;
     layer.height = ny;
-    const pen = layer.getContext("2d");
-    for (let j = 0; j < ny; j++) {
-      for (let i = 0; i < nx; i++) {
-        const color = shade(grid[j * nx + i], steps, floor);
-        if (color) { pen.fillStyle = color; pen.fillRect(i, j, 1, 1); }
-      }
+    const pen = layer.getContext("2d"), image = pen.createImageData(nx, ny), rgb = new Map();
+    const bytes = color => {
+      if (!rgb.has(color)) rgb.set(color, [1, 3, 5].map(at => parseInt(color.slice(at, at + 2), 16)));
+      return rgb.get(color);
+    };
+    for (let k = 0; k < grid.length; k++) {
+      if (Number.isNaN(grid[k])) continue;
+      const [r, g, b] = bytes(shade(grid[k], steps, floor) || LAND);
+      image.data[4 * k] = r;
+      image.data[4 * k + 1] = g;
+      image.data[4 * k + 2] = b;
+      image.data[4 * k + 3] = 255;
     }
+    pen.putImageData(image, 0, 0);
     ctx.save();
     outline(ctx, f, options.clip || !base.states.length ? base.area : base.states);
     ctx.clip("evenodd");
@@ -229,13 +260,15 @@ export function drawMap(canvas, options) {
     outline(ctx, f, base.counties); ctx.strokeStyle = "#00000030"; ctx.lineWidth = 0.7; ctx.stroke();
   }
   outline(ctx, f, base.foreign); ctx.strokeStyle = "#00000055"; ctx.lineWidth = 0.7; ctx.stroke();
-  coast(ctx, f, base.states, "#333", broad ? 0.7 : 1.1);
-  coast(ctx, f, base.area, "#000", broad ? 1.1 : 1.8);
+  // thin enough that a ragged coastline stays a line, not a black band
+  coast(ctx, f, base.states, "#333", broad ? 0.6 : 0.8);
+  coast(ctx, f, base.area, "#000", broad ? 0.8 : 1);
 
   // Space is handed out in order: report dots the user must see, city names, the other dots,
   // then amounts. Nothing is drawn on top of something placed before it.
   const radiusPx = points.length > 2500 ? 2.2 : points.length > 600 ? 2.8 : 3.6;
-  const spacing = points.length > 2500 ? 11 : points.length > 600 ? 10 : 2 * radiusPx + 1.5;
+  const ring = radiusPx < 3 ? 0.9 : 1.2;          // white edge that parts a dot from like-coloured shading
+  const spacing = points.length > 2500 ? 11 : points.length > 600 ? 10 : 2 * radiusPx + 2.5;
   const showDots = options.dots !== false;
   const dots = [];
   for (const p of points) {
@@ -278,19 +311,24 @@ export function drawMap(canvas, options) {
     if (!d.shown) continue;
     const { x, y, p } = d;
     drawn++;
-    taken.add(around(d, radiusPx));
+    taken.add(around(d, radiusPx + ring));
     if (d.out) {
       ctx.strokeStyle = "#555"; ctx.lineWidth = 1.5; ctx.beginPath();
       ctx.moveTo(x - 4, y - 4); ctx.lineTo(x + 4, y + 4); ctx.moveTo(x + 4, y - 4); ctx.lineTo(x - 4, y + 4);
       ctx.stroke();
       continue;
     }
+    if (p.early) {                       // a diamond: seen on the map, not used
+      setAside(ctx, x, y, radiusPx);
+      continue;
+    }
+    ctx.beginPath(); ctx.arc(x, y, radiusPx + ring / 2, 0, 7);
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = ring; ctx.stroke();
     ctx.beginPath(); ctx.arc(x, y, radiusPx, 0, 7);
-    // hollow: seen on the map, not used
-    ctx.fillStyle = p.early ? "#ffffffb0" : p.value > 0 ? shade(p.value, steps, 0) : "#fff";
+    ctx.fillStyle = p.value > 0 ? shade(p.value, steps, 0) : "#fff";
     ctx.fill();
-    ctx.strokeStyle = p.early ? "#444" : "#111";
-    ctx.lineWidth = radiusPx < 3 ? 0.6 : p.early ? 1.1 : 0.9;
+    ctx.strokeStyle = "#111";
+    ctx.lineWidth = radiusPx < 3 ? 0.6 : 0.9;
     ctx.stroke();
   }
   if (showDots && options.values) {
@@ -298,7 +336,7 @@ export function drawMap(canvas, options) {
     ctx.font = "bold 11px system-ui,sans-serif";
     for (const { x, y, p, out, shown } of [...dots].sort((a, b) => b.p.value - a.p.value)) {
       if (!shown || out || p.early) continue;
-      const text = showAmount(p.value), wide = ctx.measureText(text).width, r = radiusPx + 1.5;
+      const text = showAmount(p.value), wide = ctx.measureText(text).width, r = radiusPx + 2.5;
       for (const [tx, ty] of [[x + r, y - 7], [x + r, y + 7], [x - r - wide, y - 7], [x - r - wide, y + 7]]) {
         const box = [tx - 1, ty - 6, tx + wide + 1, ty + 5];
         if (box[0] < 1 || box[2] > W - 1 || box[1] < HEAD + 1 || box[3] > HEAD + f.height - 1 || !taken.free(box)) continue;
@@ -339,9 +377,28 @@ export function drawMap(canvas, options) {
   ctx.strokeStyle = "#0006"; ctx.strokeRect(12, top, items.length * step, 13);
   ctx.font = "11px system-ui,sans-serif";
   ctx.fillStyle = "#111"; ctx.fillText("Inches", 20 + items.length * step, top + 11);
+  const keys = [];
+  if (shaded) {
+    keys.push(["No Nearby Reports", x => {
+      ctx.fillStyle = NO_DATA; ctx.fillRect(x, top + 1, 14, 11);
+      ctx.strokeStyle = "#0006"; ctx.lineWidth = 1; ctx.strokeRect(x, top + 1, 14, 11);
+    }]);
+  }
+  if (showDots && dots.some(d => d.shown && d.p.early && !d.out)) {
+    keys.push(["Set Aside, Not Used", x => setAside(ctx, x + 7, top + 7, 4)]);
+  }
+  let right = W - 12;
+  ctx.textAlign = "left";
+  for (const [label, mark] of keys.reverse()) {
+    right -= ctx.measureText(label).width;
+    ctx.fillStyle = "#111"; ctx.fillText(label, right, top + 11);
+    right -= 19;
+    mark(right);
+    right -= 18;
+  }
   if (showDots && drawn < dots.length) {
     ctx.textAlign = "right"; ctx.fillStyle = "#555";
-    ctx.fillText(`${drawn} of ${dots.length} Report Dots Shown to Prevent Overlap`, W - 12, top + 11);
+    ctx.fillText(`${drawn} of ${dots.length} Report Dots Shown to Prevent Overlap`, W - 12, top + 26);
     ctx.textAlign = "left"; ctx.fillStyle = "#111";
   }
   ctx.fillText(CREDIT, 12, top + 46);
@@ -349,7 +406,7 @@ export function drawMap(canvas, options) {
   ctx.fillText(options.sourceLine, W - 12, top + 46);
   ctx.textAlign = "left";
 
-  return { f, dots, grid, sd, nx, ny, cell, trend, applied, total, width: W, head: HEAD, ramp };
+  return { f, dots, grid, sd, nx, ny, cell, cells, kept, trend, applied, total, width: W, head: HEAD, ramp };
 }
 
 /** Pointer position on the map: nearest dot and the estimate under the pointer. */
@@ -365,15 +422,16 @@ export function probe(canvas, view, event) {
     const better = d.shown === drawnToo ? k < dist : d.shown && k < limit * limit;
     if (better) { best = d; dist = k; drawnToo = d.shown; }
   }
-  let estimate = null, spread = null;
-  const { f, grid, sd, nx, ny, cell, head } = view;
+  let estimate = null, spread = null, here = [];
+  const { f, grid, sd, nx, ny, cell, cells, head } = view;
   if (grid && y >= head && y < head + f.height) {
     const i = Math.floor(x / f.scale / cell), j = Math.floor((y - head) / f.scale / cell);
     const v = i >= 0 && i < nx && j >= 0 && j < ny ? grid[j * nx + i] : NaN;
     if (!Number.isNaN(v)) {
       estimate = v;
+      here = cells.get(j * nx + i) || [];
       if (sd) spread = sd[j * nx + i];
     }
   }
-  return { best, estimate, spread, left: event.clientX - r.left, top: event.clientY - r.top, width: r.width };
+  return { best, estimate, spread, here, left: event.clientX - r.left, top: event.clientY - r.top, width: r.width };
 }

@@ -279,7 +279,7 @@ function render() {
   $("restore").textContent = `Restore ${out} left out`;
   $("png").disabled = $("csv").disabled = !used().length;
   $("smooth").disabled = $("method").value === "kriging";
-  $("fine").disabled = !$("terrain").checked;
+  $("fine").disabled = !$("terrain").checked || $("keep").checked;
   $("clip").disabled = !$("shading").checked;
   $("map").setAttribute("aria-label", `Map of ${rows.length} reports for ${data.area.name}`);
 }
@@ -318,9 +318,9 @@ function markEarly() {
   const count = `${dropped} location${dropped === 1 ? " is" : "s are"}`;
   $("cutoff").disabled = !on;
   $("cutoffnote").textContent = !on ? ""
-    : at !== null ? `${dropped} earlier location${dropped === 1 ? " is" : "s are"} shown as hollow dots and not used. Clear the time to screen automatically.`
+    : at !== null ? `${dropped} earlier location${dropped === 1 ? " is" : "s are"} shown as diamonds and not used. Clear the time to screen automatically.`
     : element !== "snow" ? "Automatic screening is for snowfall only. Fill in “Snow ended” to leave out earlier reports."
-    : dropped ? `${count} set aside as likely partial (later reports nearby are much higher), shown as hollow dots.`
+    : dropped ? `${count} set aside as likely partial (later reports nearby are much higher), shown as diamonds.`
     : "No likely partial reports found.";
 }
 
@@ -368,7 +368,7 @@ function renderMap() {
     period: `Storm of ${dates}${after}`,
     sourceLine: `Reports: ${SOURCE_TEXT[query.source]} via IEM`,
     extent: $("extent").value, smooth: $("smooth").value,
-    shading: $("shading").checked, dots: $("dots").checked, values: $("values").checked, clip: $("clip").checked,
+    shading: $("shading").checked, keep: $("keep").checked, dots: $("dots").checked, values: $("values").checked, clip: $("clip").checked,
     method, terrain: ground, fine: $("fine").checked,
     note: method === "kriging" ? "Kriging" : `Barnes, ${$("smooth").value}`,
   });
@@ -413,7 +413,7 @@ function renderAccuracy() {
   line.textContent = score
     ? `Average miss with these settings: ${score.mae.toFixed(element === "precip" ? 2 : 1)} in `
       + `(${score.n} reports ${at === null ? "from the later half of the storm" : `from after ${when(at, data.office.tz)}`}, `
-      + "each predicted from the others)."
+      + `each predicted from the others${$("keep").checked ? ", before reported amounts are restored" : ""}).`
     : "Too few reports to score these settings.";
 }
 
@@ -517,17 +517,27 @@ function renderTable() {
 
 // ------------------------------------------------------------ map pointer
 
+/** Other reports in the pixel under the pointer, so that none goes unmentioned. */
+const samePixel = others => (others.length
+  ? ` · in this pixel: ${others.slice(0, 5).map(p => `${p.name} ${amountText(p.value)}`).join(", ")}`
+    + (others.length > 5 ? ` and ${others.length - 5} more` : "")
+  : "");
+
 function describe(at) {
   if (at.best) {
     const p = at.best.p;
     return `${p.name}: ${amountText(p.value)} · ${when(p.time, data.office.tz)} · ${p.source || p.kind}`
       + (p.period ? ` · ${p.period} total` : "") + (at.best.out ? " · left out" : "")
-      + (p.early ? " · set aside as partial, not used" : "");
+      + (p.early ? " · set aside as partial, not used" : "") + samePixel(at.here.filter(o => o.key !== p.key));
   }
   if (at.estimate !== null && $("shading").checked) {
     const places = view.ramp === "qpf" ? 2 : 1;
+    if (view.kept && at.here.length) {
+      return `Reported here: ${at.here.map(p => `${p.name} ${amountText(p.value)}`).slice(0, 5).join(", ")}`
+        + (at.here.length > 1 ? ` · pixel shows the middle value, ${at.estimate.toFixed(places)} in` : "");
+    }
     return `Estimate here: ${at.estimate.toFixed(places)} in`
-      + (at.spread === null ? "" : ` (± ${at.spread.toFixed(places)})`);
+      + (at.spread === null ? "" : ` (± ${at.spread.toFixed(places)})`) + samePixel(at.here);
   }
   return "";
 }
@@ -618,7 +628,7 @@ async function start() {
   $("add").onchange = () => { if ($("add").value) extra.push($("add").value); renderChoice(); };
   $("neighbors").onclick = addNeighbors;
   $("alone").onclick = () => { extra = []; renderChoice(); };
-  for (const id of ["extent", "smooth", "shading", "clip", "complete", "method", "terrain", "fine"]) {
+  for (const id of ["extent", "smooth", "shading", "clip", "keep", "complete", "method", "terrain", "fine"]) {
     $(id).onchange = render;
   }
   $("dots").onchange = render;

@@ -276,12 +276,65 @@ function krigeGrid(stations, value, model, { nx, ny, cell }) {
 function between(field, nx, ny, u, v) {
   const i = Math.max(0, Math.min(nx - 1, Math.floor(u))), j = Math.max(0, Math.min(ny - 1, Math.floor(v)));
   const a = Math.max(0, Math.min(1, u - i)), b = Math.max(0, Math.min(1, v - j));
-  let sum = 0, total = 0;
-  for (const [di, dj, w] of [[0, 0, (1 - a) * (1 - b)], [1, 0, a * (1 - b)], [0, 1, (1 - a) * b], [1, 1, a * b]]) {
-    const value = field[Math.min(ny - 1, j + dj) * nx + Math.min(nx - 1, i + di)];
-    if (!Number.isNaN(value)) { sum += w * value; total += w; }
-  }
+  const right = Math.min(nx - 1, i + 1), top = j * nx, bottom = Math.min(ny - 1, j + 1) * nx;
+  let sum = 0, total = 0, value = field[top + i], weight = (1 - a) * (1 - b);       // no arrays: this
+  if (value === value) { sum += weight * value; total += weight; }                  // runs for every
+  value = field[top + right]; weight = a * (1 - b);                                 // pixel of a map
+  if (value === value) { sum += weight * value; total += weight; }
+  value = field[bottom + i]; weight = (1 - a) * b;
+  if (value === value) { sum += weight * value; total += weight; }
+  value = field[bottom + right]; weight = a * b;
+  if (value === value) { sum += weight * value; total += weight; }
   return total > 1e-6 ? sum / total : NaN;
+}
+
+// ------------------------------------------------------------ keeping reported amounts
+
+// A correction reaches this far (km) from a report, or 2.5 grid cells on coarser maps. Tested on
+// 11 snowstorms: a longer reach made predictions of unreported places slightly worse.
+const KEEP_KM = 4;
+
+/** The middle value, or the mean of the middle two. */
+function middle(values) {
+  const s = values.sort((a, b) => a - b), m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+
+/**
+ * Sets each pixel holding reports to what was reported there (the middle value where several
+ * share a pixel) and fades that correction into the smooth field around it. Changes `field`
+ * in place and returns the reach in km. Stations must have x and y in the field's frame.
+ */
+function restore(field, stations, { nx, ny, cell }) {
+  const radius = Math.max(KEEP_KM, 2.5 * cell), reach = Math.ceil(radius / cell);
+  const cells = new Map();
+  for (const s of stations) {
+    const i = Math.floor(s.x / cell), j = Math.floor(s.y / cell), k = j * nx + i;
+    if (i < 0 || j < 0 || i >= nx || j >= ny || Number.isNaN(field[k])) continue;
+    if (!cells.has(k)) cells.set(k, []);
+    cells.get(k).push(s.v);
+  }
+  const sum = new Float32Array(nx * ny), total = new Float32Array(nx * ny), strength = new Float32Array(nx * ny);
+  const reported = [];
+  for (const [k, values] of cells) {
+    const value = middle(values), residual = value - field[k], ci = k % nx, cj = (k - ci) / nx;
+    reported.push([k, value]);
+    for (let j = Math.max(0, cj - reach); j <= Math.min(ny - 1, cj + reach); j++) {
+      for (let i = Math.max(0, ci - reach); i <= Math.min(nx - 1, ci + reach); i++) {
+        const d = distance(i - ci, j - cj) * cell, q = j * nx + i;
+        if (!d || d >= radius) continue;
+        const w = ((radius - d) / (radius * d)) ** 2;           // nearer reports count for much more
+        sum[q] += w * residual;
+        total[q] += w;
+        strength[q] = Math.max(strength[q], (1 - (d / radius) ** 2) ** 2);
+      }
+    }
+  }
+  for (let q = 0; q < field.length; q++) {
+    if (total[q] > 0 && field[q] === field[q]) field[q] = Math.max(0, field[q] + (strength[q] * sum[q]) / total[q]);
+  }
+  for (const [k, value] of reported) field[k] = value;
+  return radius;
 }
 
 // ------------------------------------------------------------ Barnes limit
@@ -325,18 +378,19 @@ function limiter(stations, values) {
 /**
  * options: {wide, tall (km), method: "barnes"|"kriging", smooth, terrain: bool,
  *           fine: bool, elevation(x, y) -> metres (needed with terrain)}.
- * Returns {grid, sd, nx, ny, cell, trend, applied}. The terrain effect is applied only
- * when it can be told apart from zero.
+ * Returns {grid, sd, nx, ny, cell, trend, applied, kept}. The terrain effect is applied only
+ * when it can be told apart from zero. With `keep`, pixels with reports show the amounts
+ * reported there, and `kept` is how far in km that correction reaches.
  */
 // the last few fields, so that switching dots, labels or shading recomputes nothing
 const fields = new Map();
 
 export function buildField(stations, options) {
-  const { wide, tall, method, smooth, terrain, fine, elevation, ground = "" } = options;
+  const { wide, tall, method, smooth, terrain, fine, keep, elevation, ground = "" } = options;
   // `ground` names the elevation data in use; without a name an elevation field is not kept
   if (terrain && elevation && !ground) return computeField(stations, options);
   const key = JSON.stringify([wide, tall, method, method === "kriging" ? "" : smooth, Boolean(terrain && elevation),
-                              fine, ground, stations.map(s => [s.x, s.y, s.v, s.z])]);
+                              fine, Boolean(keep), ground, stations.map(s => [s.x, s.y, s.v, s.z])]);
   const found = fields.get(key);
   fields.delete(key);
   const field = found || computeField(stations, options);
@@ -368,13 +422,15 @@ function computeField(stations, options) {
       }
     }
   }
-  if (!trend) {
+  const keep = Boolean(options.keep) && stations.length > 0;
+  if (!trend && !keep) {
     for (let i = 0; i < grid.length; i++) if (grid[i] < 0) grid[i] = 0;
-    return { grid, sd, ...base, trend: fitted, applied };
+    return { grid, sd, ...base, trend: fitted, applied, kept: 0 };
   }
 
-  // add the elevation term back, on a finer grid if asked
-  const out = options.fine ? shape(Math.max(0.8, wide / 720)) : base;
+  // add the elevation term back, on a finer grid if asked; keeping reports always uses the
+  // finer grid, so that fewer of them share a pixel
+  const out = options.fine || keep ? shape(Math.max(0.8, wide / 720)) : base;
   const field = new Float32Array(out.nx * out.ny).fill(NaN), spread = sd && new Float32Array(out.nx * out.ny).fill(NaN);
   const ratio = out.cell / base.cell;
   for (let j = 0; j < out.ny; j++) {
@@ -383,12 +439,14 @@ function computeField(stations, options) {
       const bi = Math.round(u), bj = Math.round(v);
       if (bi >= base.nx || bj >= base.ny || Number.isNaN(grid[bj * base.nx + bi])) continue;
       // no extrapolating above the highest report
-      const z = Math.min(trend.maxZ, elevation((i + 0.5) * out.cell, (j + 0.5) * out.cell));
-      field[j * out.nx + i] = Math.max(0, between(grid, base.nx, base.ny, u, v) + trend.slope * (z - trend.meanZ) / 100);
+      const ground = trend
+        ? trend.slope * (Math.min(trend.maxZ, elevation((i + 0.5) * out.cell, (j + 0.5) * out.cell)) - trend.meanZ) / 100 : 0;
+      field[j * out.nx + i] = Math.max(0, between(grid, base.nx, base.ny, u, v) + ground);
       if (spread) spread[j * out.nx + i] = between(sd, base.nx, base.ny, u, v);
     }
   }
-  return { grid: field, sd: spread, ...out, trend: fitted, applied };
+  const kept = keep ? restore(field, stations, out) : 0;
+  return { grid: field, sd: spread, ...out, trend: fitted, applied, kept };
 }
 
 // ------------------------------------------------------------ accuracy

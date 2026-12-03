@@ -46,7 +46,11 @@ Space is handed out in order, and nothing is drawn over something placed before 
 you left out and the largest report, then city names, then other dots, then values. In crowded
 places only some dots are drawn (the largest, then the middle value of each small patch), and
 the map says how many. Every report still goes into the shading, hovering, statistics and CSV.
-County lines are dropped on very wide maps.
+County lines are dropped on very wide maps, and coastlines and borders are drawn thin.
+
+Dots have a white edge so they stand out on shading of the same color. Grey means no report is
+near enough to estimate from, which is different from little or no snow. Reports set aside as
+partial are drawn as diamonds.
 
 ## Speed and the Archive's Limits
 
@@ -61,9 +65,15 @@ County lines are dropped on very wide maps.
 
 ## Analysis Options
 
+- **Keep reported amounts** (on by default). Smoothing alone flattens peaks and low spots, so
+  each map pixel holding a report is set to the amount reported there, and the correction fades
+  out within about 4 km (farther on maps wider than about 1,150 km). Pixels are about 0.8 km,
+  growing on maps wider than about 575 km. Where several reports share a pixel it shows their
+  middle value, and hovering lists them. Set-aside and left-out reports are not restored. A
+  wrong report is kept just as faithfully, so click its dot to leave it out.
 - **Screen out partial reports** (on by default). For snowfall, a location is set aside when at
   least 3 locations within 30 km, observed 3 or more hours later, have a median at least 2 in
-  higher and it is under 75% of that median. It stays on the map as a hollow dot. Fill in
+  higher and it is under 75% of that median. It stays on the map as a diamond. Fill in
   **Snow ended** to leave out everything observed before that time instead.
 - **Method:** ordinary kriging (default), with smoothing fitted to the storm's reports, or
   two-pass Barnes (Local, Standard or Broad). Kriging smooths away half of the fitted
@@ -73,9 +83,11 @@ County lines are dropped on very wide maps.
   broad horizontal trend. It is applied only when that figure can be told apart from zero, and
   never extrapolates above the highest report.
 - **Fine detail** uses a grid of about 0.8 km (coarser for large areas) when
-  terrain is applied. It adds terrain shape, not new observations.
+  terrain is applied. It adds terrain shape, not new observations. That grid is always used while
+  reported amounts are kept.
 - **Average miss** predicts each report from the later half of the storm from all the others.
-  Lower is better. It says nothing about places far from any report, such as high summits.
+  Lower is better. It scores the smooth surface, before reported amounts are restored, and says
+  nothing about places far from any report, such as high summits.
 
 ## How the Settings Were Chosen
 
@@ -91,6 +103,16 @@ Interpolation settings were compared on 7 of the storms and checked on the other
 screening rule was chosen on all 11. Terrain adjustment did not improve either score. These are
 scores at places that have reports, so they are optimistic for mountains and empty areas.
 
+Keeping reported amounts, on the same 11 storms with the late reports predicted in ten groups:
+
+| Keep Reported Amounts | Report's Pixel Within 0.1 in | Same Color Band | Miss at Held-Out Places |
+|---|---|---|---|
+| Off | 18% | 79% | 1.56 in |
+| On | 99% | 99.8% | 1.57 in |
+
+These maps are single offices (about 0.8 km pixels). On regional and national maps more reports
+share a pixel, so fewer match exactly.
+
 ## What the Numbers Mean
 
 - Dates are local to the chosen office (see above for areas spanning time zones).
@@ -101,7 +123,8 @@ scores at places that have reports, so they are optimistic for mountains and emp
   value. Click its dot to leave it out of the shading.
 - A reissued report for the same observation time replaces the earlier one.
 - A PNS and an LSR for the same observation are counted once.
-- Shading is interpolated between reports. Terrain is ignored unless Terrain adjustment is on.
+- Shading is interpolated between reports. At a report it shows the reported amount unless Keep
+  reported amounts is off. Terrain is ignored unless Terrain adjustment is on.
 
 ## Limits
 

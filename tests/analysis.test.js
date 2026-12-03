@@ -137,3 +137,35 @@ test("report dots are thinned so none overlaps, keeping the largest and the user
     for (const b of shown) if (a !== b) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= 10);
   }
 });
+
+test("with reported amounts kept, each report's pixel shows what was reported", () => {
+  let seed = 11; const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  const stations = Array.from({ length: 150 }, () => ({ x: random() * 200, y: random() * 200, z: 0, v: random() * 12 }));
+  stations.push({ x: 100.1, y: 100.1, z: 0, v: 30 }, { x: 150.1, y: 50.1, z: 0, v: 2 }, { x: 150.2, y: 50.2, z: 0, v: 4 });
+  const options = { wide: 200, tall: 200, method: "kriging", smooth: "standard" };
+  const plain = buildField(stations, options), kept = buildField(stations, { ...options, keep: true });
+  const at = (f, s) => f.grid[Math.floor(s.y / f.cell) * f.nx + Math.floor(s.x / f.cell)];
+  assert.equal(plain.kept, 0);
+  assert.ok(kept.kept >= 4 && kept.cell < plain.cell);
+  assert.ok(at(plain, stations[150]) < 20, "smoothing loses a lone large amount");
+  assert.equal(at(kept, stations[150]), 30);
+  assert.equal(at(kept, stations[151]), 3);              // two reports in one pixel: their middle
+  const pixels = new Map();
+  for (const s of stations) {
+    const k = Math.floor(s.y / kept.cell) * kept.nx + Math.floor(s.x / kept.cell);
+    pixels.set(k, [...(pixels.get(k) || []), s]);
+  }
+  for (const [k, list] of pixels) if (list.length === 1) assert.ok(Math.abs(kept.grid[k] - list[0].v) < 1e-4);
+  // beyond the reach of every report the surface is the smooth one
+  let far = 0;
+  for (let j = 0; j < kept.ny; j += 7) {
+    for (let i = 0; i < kept.nx; i += 7) {
+      const x = (i + 0.5) * kept.cell, y = (j + 0.5) * kept.cell, v = kept.grid[j * kept.nx + i];
+      if (v !== v || stations.some(s => Math.hypot(s.x - x, s.y - y) < kept.kept + 2 * plain.cell)) continue;
+      const pi = Math.floor(x / plain.cell), pj = Math.floor(y / plain.cell);
+      const near = plain.grid[pj * plain.nx + pi];
+      if (near === near) { assert.ok(Math.abs(v - near) < 1.5); far++; }
+    }
+  }
+  assert.ok(far > 10, `only ${far} places checked`);
+});

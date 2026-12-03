@@ -87,8 +87,8 @@ function coast(ctx, f, rings, color, width) {
   outline(ctx, f, small); ctx.strokeStyle = "#0008"; ctx.lineWidth = 0.4; ctx.stroke();
 }
 
-function halo(ctx, text, x, y, fill = "#000") {
-  ctx.lineWidth = 3; ctx.strokeStyle = "#ffffffe0"; ctx.lineJoin = "round";
+function halo(ctx, text, x, y, fill = "#000", width = 3) {
+  ctx.lineWidth = width; ctx.strokeStyle = "#ffffffe0"; ctx.lineJoin = "round";
   ctx.strokeText(text, x, y);
   ctx.fillStyle = fill;
   ctx.fillText(text, x, y);
@@ -303,7 +303,7 @@ export function drawMap(canvas, options) {
         const box = [tx - 1, ty - 6, tx + wide + 1, ty + 5];
         if (box[0] < 1 || box[2] > W - 1 || box[1] < HEAD + 1 || box[3] > HEAD + f.height - 1 || !taken.free(box)) continue;
         taken.add(box);
-        halo(ctx, text, tx, ty);
+        halo(ctx, text, tx, ty, "#000", 2);     // thinner than for city names
         break;
       }
     }
@@ -313,7 +313,7 @@ export function drawMap(canvas, options) {
 
   ctx.textBaseline = "alphabetic";
   const count = `${used.length} Location${used.length === 1 ? "" : "s"}`;
-  const note = (options.note || "Unofficial · Shading Is an Estimate") + (applied ? " · Terrain-Adjusted" : "");
+  const note = [options.note, applied && "Terrain-Adjusted"].filter(Boolean).join(" · ");
   ctx.font = "13px system-ui,sans-serif";
   const reserved = ctx.measureText(note).width + 30;
   ctx.fillStyle = "#111";

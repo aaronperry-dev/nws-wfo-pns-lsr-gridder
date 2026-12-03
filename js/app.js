@@ -370,7 +370,7 @@ function renderMap() {
     extent: $("extent").value, smooth: $("smooth").value,
     shading: $("shading").checked, dots: $("dots").checked, values: $("values").checked, clip: $("clip").checked,
     method, terrain: ground, fine: $("fine").checked,
-    note: `Unofficial Estimate · ${method === "kriging" ? "Kriging" : `Barnes, ${$("smooth").value}`}`,
+    note: method === "kriging" ? "Kriging" : `Barnes, ${$("smooth").value}`,
   });
   renderTrend(ground);
 }

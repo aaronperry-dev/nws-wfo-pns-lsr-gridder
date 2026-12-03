@@ -4,6 +4,7 @@ import { RAMPS, shade } from "./grid.js";
 import { crossValidate } from "./analysis.js";
 import { drawMap, mapBox, probe, stationsFor } from "./map.js";
 import { loadTerrain } from "./terrain.js";
+import { zoomControls, zoomOf } from "./viewport.js";
 import { ELEMENTS, GROUPS, TRACE, combine, partialReports, select, showAmount, sourceGroup, toCsv, zonedToUtc, titleCase } from "./reports.js";
 
 const MANY_VALUES = 700;         // locations above which values start switched off
@@ -22,6 +23,8 @@ let extra = [];                  // office codes added to the one in the menu
 const files = new Map();         // map backgrounds already fetched
 let data = null;                 // the result of the last search
 let view = null;                 // what the canvas currently shows
+let zoom = null;                 // the part of the map in view, null for all of it
+let controls = null;             // dragging, pinching and the zoom buttons
 let rows = [];                   // the locations currently mapped
 let element = null;
 let running = null;              // AbortController of a search in progress
@@ -208,6 +211,7 @@ async function search() {
     data = { query, area, office, base, window: window_, reports, products: pns && !pns.error ? pns.products : null,
              combined: new Map(), scores: new Map() };
     excluded.clear();
+    zoom = null;
     showAll = false;
     $("cutoff").value = "";
     const inWindow = reports.filter(r => r.time >= window_.from && r.time < window_.to);
@@ -350,7 +354,8 @@ function terrainFor() {
 function renderMap() {
   $("tip").hidden = true;
   $("map").hidden = !element;
-  if (!element) { view = null; return; }
+  $("zoombar").hidden = !element;
+  if (!element) { view = null; controls.drawn(); return; }
   const { office, base, query } = data;
   const { label, ramp } = ELEMENTS[element];
   const dates = query.start === query.end ? day(query.start) : `${day(query.start)} to ${day(query.end)}`;
@@ -367,9 +372,11 @@ function renderMap() {
     sourceLine: `Reports: ${SOURCE_TEXT[query.source]} via IEM`,
     extent: $("extent").value, smooth: $("smooth").value,
     shading: $("shading").checked, keep: $("keep").checked, dots: $("dots").checked, values: $("values").checked, clip: $("clip").checked,
-    method, terrain: ground, fine: $("fine").checked,
+    method, terrain: ground, fine: $("fine").checked, zoom,
     note: method === "kriging" ? "Kriging" : `Barnes, ${$("smooth").value}`,
   });
+  zoom = zoomOf(view.f, view.window);
+  controls.drawn();
   renderTrend(ground);
 }
 
@@ -542,6 +549,7 @@ function describe(at) {
 
 function hover(event) {
   if (!view) return null;
+  if (controls.busy()) { $("tip").hidden = true; return null; }
   const at = probe($("map"), view, event), tip = $("tip");
   tip.textContent = describe(at);
   tip.hidden = !tip.textContent;
@@ -552,7 +560,7 @@ function hover(event) {
 
 let tapped = null;
 function click(event) {
-  if (!view) return;
+  if (controls.wasDrag() || !view) return;
   const at = probe($("map"), view, event);
   const touch = event.pointerType === "touch";
   // a first tap on a touch screen only shows the details
@@ -626,15 +634,24 @@ async function start() {
   $("add").onchange = () => { if ($("add").value) extra.push($("add").value); renderChoice(); };
   $("neighbors").onclick = addNeighbors;
   $("alone").onclick = () => { extra = []; renderChoice(); };
+  controls = zoomControls($("map"), {
+    view: () => view,
+    show: next => { zoom = next; renderMap(); },
+    zoomIn: $("zoomin"), zoomOut: $("zoomout"), reset: $("zoomreset"),
+  });
   for (const id of ["extent", "smooth", "shading", "clip", "keep", "complete", "method", "terrain", "fine"]) {
     $(id).onchange = render;
   }
+  $("extent").onchange = () => { zoom = null; render(); };      // a different full map
   $("dots").onchange = render;
   $("values").onchange = () => { valuesHidden = false; render(); };
   $("cutoff").onchange = render;
   $("showall").onclick = () => { showAll = true; renderTable(); };
   $("restore").onclick = () => { leftOut().clear(); render(); };
-  $("png").onclick = () => $("map").toBlob(blob => save(blob, `${fileStem()}.png`));
+  $("png").onclick = () => {
+    controls.commit();                     // never save a map that is still being moved
+    $("map").toBlob(blob => save(blob, `${fileStem()}.png`));
+  };
   $("csv").onclick = () => save(new Blob([toCsv(used(), data.office.tz)],
                                          { type: "text/csv" }), `${fileStem()}.csv`);
   $("map").addEventListener("pointermove", hover);

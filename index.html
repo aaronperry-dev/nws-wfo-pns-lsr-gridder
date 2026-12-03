@@ -100,8 +100,14 @@
 
       <div class="layout">
         <div>
+          <div id="zoombar" class="zoombar" role="group" aria-label="Map zoom">
+            <button type="button" id="zoomin" aria-label="Zoom in" title="Zoom in">+</button>
+            <button type="button" id="zoomout" aria-label="Zoom out" title="Zoom out">−</button>
+            <button type="button" id="zoomreset">Reset Zoom</button>
+            <span class="hint">Pinch, or Ctrl or ⌘ + scroll, to zoom. Drag to move. Save PNG saves the view shown.</span>
+          </div>
           <div class="mapwrap">
-            <canvas id="map" role="img" aria-label="Gridded map of reports"></canvas>
+            <canvas id="map" role="img" tabindex="0" aria-label="Gridded map of reports"></canvas>
             <div id="tip" class="tip" hidden></div>
           </div>
           <p class="note">Hover or tap a dot for details. Click a dot to leave a suspect report out of the

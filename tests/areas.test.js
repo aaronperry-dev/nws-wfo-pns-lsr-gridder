@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
-import { countyLines, NOT_CONTIGUOUS, areaWindow, inArea, maxDays, mergeBase, officesArea, regionArea, widthKm } from "../js/areas.js";
+import { countyLines, mergeLines, NOT_CONTIGUOUS, areaWindow, inArea, maxDays, mergeBase, officesArea, regionArea, widthKm } from "../js/areas.js";
 import { clearCache, fetchLsr, fetchPns, limits, lsrUrl, pnsUrl } from "../js/archive.js";
 
 const read = path => JSON.parse(readFileSync(new URL(`../${path}`, import.meta.url)));
@@ -169,4 +169,13 @@ test("county outlines lose the edges where their file was cut to a rectangle", (
   const edges = lines.flatMap(line => line.slice(1).map((q, i) => [line[i], q]));
   assert.ok(!edges.some(([p, q]) => p[0] === 10 && q[0] === 10), "no edge along the cut");
   assert.equal(edges.length, 7);
+});
+
+test("a border held by two files is drawn once, even when simplified differently", () => {
+  const fine = [[[0, 0], [1, 0.01], [2, 0], [2, 2], [0, 2], [0, 0]]];
+  const coarse = [[[0, 0], [2, 0], [2, 2], [0, 2], [0, 0]]];            // lacks the bend
+  const neighbour = [[[2, 0], [4, 0], [4, 2], [2, 2], [2, 0]]];         // shares one side
+  const merged = mergeLines([fine, coarse, neighbour]);
+  const segments = merged.flatMap(line => line.slice(1).map((q, i) => `${line[i]} ${q}`));
+  assert.equal(segments.length, 5 + 3);
 });

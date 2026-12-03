@@ -2,6 +2,7 @@
 import { shade, legend, RAMPS, FLOOR } from "./grid.js";
 import { buildField } from "./analysis.js";
 import { showAmount } from "./reports.js";
+import { windowOf } from "./viewport.js";
 
 export const CREDIT = "Data compiled and map created by Aaron Perry (aaronperry-dev.github.io)";
 const W = 900, HEAD = 54, FOOT = 62;
@@ -36,6 +37,45 @@ function frame(office, points, extent, lonOf) {
     // basemap rings are already in the office's longitude convention
     raw: (lon, lat) => [(lon - west) * kx * scale, HEAD + (north - lat) * ky * scale],
   };
+}
+
+/**
+ * The frame as drawn when zoomed: the same kilometres underneath, shown larger. Only drawing
+ * positions change; `wide` becomes the width in view, which sets line weights and counties.
+ */
+function magnify(f, { k, x0, y0 }) {
+  if (k === 1) return f;
+  const move = ([x, y]) => [(x - x0 * f.scale) * k, HEAD + (y - HEAD - y0 * f.scale) * k];
+  return { ...f, scale: f.scale * k, wide: f.wide / k,
+           px: (lon, lat) => move(f.px(lon, lat)), raw: (lon, lat) => move(f.raw(lon, lat)) };
+}
+
+// the shading as one pixel per cell, kept while its grid is, so that moving about is quick
+const pictures = new WeakMap();
+
+function picture(grid, nx, ny, ramp) {
+  const found = pictures.get(grid);
+  if (found?.ramp === ramp) return found.canvas;
+  const canvas = document.createElement("canvas");
+  canvas.width = nx;
+  canvas.height = ny;
+  const pen = canvas.getContext("2d"), image = pen.createImageData(nx, ny), rgb = new Map();
+  const steps = RAMPS[ramp], floor = FLOOR[ramp];
+  const bytes = color => {
+    if (!rgb.has(color)) rgb.set(color, [1, 3, 5].map(at => parseInt(color.slice(at, at + 2), 16)));
+    return rgb.get(color);
+  };
+  for (let k = 0; k < grid.length; k++) {
+    if (Number.isNaN(grid[k])) continue;
+    const [r, g, b] = bytes(shade(grid[k], steps, floor) || LAND);
+    image.data[4 * k] = r;
+    image.data[4 * k + 1] = g;
+    image.data[4 * k + 2] = b;
+    image.data[4 * k + 3] = 255;
+  }
+  pen.putImageData(image, 0, 0);
+  pictures.set(grid, { ramp, canvas });
+  return canvas;
 }
 
 const longitude = office => lon => (office.wrap && lon > 0 ? lon - 360 : lon);
@@ -179,7 +219,8 @@ export function layoutDots(spots, spacing, blocked = () => false) {
 
 /**
  * options: {office, base, points, excluded:Set, ramp, title, period, sourceLine,
- *           extent, smooth, shading, keep, dots, values, clip, method, terrain, fine, note}.
+ *           extent, smooth, shading, keep, dots, values, clip, method, terrain, fine, note, zoom}.
+ * `zoom` ({k, lon, lat} or null) picks the part of the map to draw; the analysis ignores it.
  * A point with `early: true` is drawn as a diamond and takes no part in the shading.
  * Returns what hovering needs, with the fitted terrain trend and whether it was applied.
  */
@@ -193,20 +234,21 @@ export function drawMap(canvas, options) {
   canvas.height = total * ratio;
   const ctx = canvas.getContext("2d");
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-  const steps = RAMPS[ramp], floor = FLOOR[ramp];
+  const steps = RAMPS[ramp];
+  const window_ = windowOf(f, options.zoom), g = magnify(f, window_);
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, W, total);
 
   ctx.save();
   ctx.beginPath(); ctx.rect(0, HEAD, W, f.height); ctx.clip();
   ctx.fillStyle = "#cfe2f3"; ctx.fillRect(0, HEAD, W, f.height);
-  outline(ctx, f, base.foreign); ctx.fillStyle = "#e6e6e3"; ctx.fill("evenodd");
+  outline(ctx, g, base.foreign); ctx.fillStyle = "#e6e6e3"; ctx.fill("evenodd");
   ctx.strokeStyle = "#00000055"; ctx.lineWidth = 0.7; ctx.stroke();
   // lakes go over foreign land and its borders: the border across open water is not drawn
   ctx.fillStyle = "#cfe2f3";
-  for (const lake of base.lakes || []) { outline(ctx, f, lake); ctx.fill("evenodd"); }
-  outline(ctx, f, base.states); ctx.fillStyle = "#efefec"; ctx.fill("evenodd");
-  outline(ctx, f, base.area); ctx.fillStyle = "#fbfbf8"; ctx.fill("evenodd");
+  for (const lake of base.lakes || []) { outline(ctx, g, lake); ctx.fill("evenodd"); }
+  outline(ctx, g, base.states); ctx.fillStyle = "#efefec"; ctx.fill("evenodd");
+  outline(ctx, g, base.area); ctx.fillStyle = "#fbfbf8"; ctx.fill("evenodd");
 
   const stations = stationsFor(office, points, options.extent, used, options.terrain);
   const elevation = options.terrain && ((x, y) => {
@@ -232,53 +274,39 @@ export function drawMap(canvas, options) {
   }
   if (shaded) {
     // grey wherever there is no estimate; the shading, drawn next, covers everywhere else
-    outline(ctx, f, base.area); ctx.fillStyle = NO_DATA; ctx.fill("evenodd");
-    // one pixel per cell, then scaled up without blurring
-    const layer = document.createElement("canvas");
-    layer.width = nx;
-    layer.height = ny;
-    const pen = layer.getContext("2d"), image = pen.createImageData(nx, ny), rgb = new Map();
-    const bytes = color => {
-      if (!rgb.has(color)) rgb.set(color, [1, 3, 5].map(at => parseInt(color.slice(at, at + 2), 16)));
-      return rgb.get(color);
-    };
-    for (let k = 0; k < grid.length; k++) {
-      if (Number.isNaN(grid[k])) continue;
-      const [r, g, b] = bytes(shade(grid[k], steps, floor) || LAND);
-      image.data[4 * k] = r;
-      image.data[4 * k + 1] = g;
-      image.data[4 * k + 2] = b;
-      image.data[4 * k + 3] = 255;
-    }
-    pen.putImageData(image, 0, 0);
+    outline(ctx, g, base.area); ctx.fillStyle = NO_DATA; ctx.fill("evenodd");
     ctx.save();
-    outline(ctx, f, options.clip || !base.states.length ? base.area : base.states);
+    outline(ctx, g, options.clip || !base.states.length ? base.area : base.states);
     ctx.clip("evenodd");
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(layer, 0, HEAD, nx * cell * f.scale, ny * cell * f.scale);
+    // scaled up without blurring
+    ctx.drawImage(picture(grid, nx, ny, ramp), -window_.x0 * g.scale, HEAD - window_.y0 * g.scale,
+                  nx * cell * g.scale, ny * cell * g.scale);
     ctx.restore();
   }
   // on very wide maps counties would be a grey mesh and heavy borders would hide the shading
-  const broad = f.wide > 2000;
-  if (f.wide <= 1200) {
+  const broad = g.wide > 2000;
+  if (g.wide <= 1200) {
     // open lines: closing them would put back the straight edges taken out of them
-    outline(ctx, f, base.counties, false); ctx.strokeStyle = "#00000030"; ctx.lineWidth = 0.7; ctx.stroke();
+    outline(ctx, g, base.counties, false); ctx.strokeStyle = "#00000030"; ctx.lineWidth = 0.7; ctx.stroke();
   }
   // thin enough that a ragged coastline stays a line, not a black band
-  coast(ctx, f, base.states, "#333", broad ? 0.6 : 0.8);
-  coast(ctx, f, base.area, "#000", broad ? 0.8 : 1);
+  coast(ctx, g, base.states, "#333", broad ? 0.6 : 0.8);
+  coast(ctx, g, base.area, "#000", broad ? 0.8 : 1);
 
   // Space is handed out in order: report dots the user must see, city names, the other dots,
   // then amounts. Nothing is drawn on top of something placed before it.
-  const radiusPx = points.length > 2500 ? 2.2 : points.length > 600 ? 2.8 : 3.6;
-  const ring = radiusPx < 3 ? 0.9 : 1.2;          // white edge that parts a dot from like-coloured shading
-  const spacing = points.length > 2500 ? 11 : points.length > 600 ? 10 : 2 * radiusPx + 2.5;
   const showDots = options.dots !== false;
   const dots = [];
   for (const p of points) {
-    const [x, y] = f.px(p.lon, p.lat);
+    const [x, y] = g.px(p.lon, p.lat);
     if (x >= 0 && x <= W && y >= HEAD && y <= HEAD + f.height) dots.push({ x, y, p, out: excluded.has(p.key) });
   }
+  // dots shrink as they crowd; zoomed in, only the ones in view count
+  const crowd = window_.k > 1 ? dots.length : points.length;
+  const radiusPx = crowd > 2500 ? 2.2 : crowd > 600 ? 2.8 : 3.6;
+  const ring = radiusPx < 3 ? 0.9 : 1.2;          // white edge that parts a dot from like-coloured shading
+  const spacing = crowd > 2500 ? 11 : crowd > 600 ? 10 : 2 * radiusPx + 2.5;
   const around = (d, r) => [d.x - r, d.y - r, d.x + r, d.y + r];
   const taken = makeSpace(), important = makeSpace();
   const largest = dots.reduce((a, d) => (d.p.early || d.out || (a && a.p.value >= d.p.value) ? a : d), null);
@@ -289,7 +317,7 @@ export function drawMap(canvas, options) {
   const apart = makeSpace(), cities = [];
   for (const [name, lat, lon] of base.cities) {
     if (cities.length >= 22) break;
-    const [x, y] = f.raw(lon, lat);
+    const [x, y] = g.raw(lon, lat);
     if (x < 4 || x > W - 4 || y < HEAD + 4 || y > HEAD + f.height - 4) continue;
     const wide = ctx.measureText(name).width;
     for (const [tx, ty] of [[x + 5, y + 8], [x + 5, y - 8], [x - 5 - wide, y + 8], [x - 5 - wide, y - 8]]) {
@@ -405,12 +433,14 @@ export function drawMap(canvas, options) {
     ctx.fillText(`${drawn} of ${dots.length} Report Dots Shown to Prevent Overlap`, W - 12, top + 26);
     ctx.textAlign = "left"; ctx.fillStyle = "#111";
   }
+  ctx.fillStyle = "#111";                // a legend mark may have left its own colour
   ctx.fillText(CREDIT, 12, top + 46);
   ctx.textAlign = "right"; ctx.fillStyle = "#555";
   ctx.fillText(options.sourceLine, W - 12, top + 46);
   ctx.textAlign = "left";
 
-  return { f, dots, grid, sd, nx, ny, cell, cells, kept, trend, applied, total, width: W, head: HEAD, ramp };
+  return { f, window: window_, ratio, dots, grid, sd, nx, ny, cell, cells, kept, trend, applied,
+           total, width: W, head: HEAD, ramp };
 }
 
 /** Pointer position on the map: nearest dot and the estimate under the pointer. */
@@ -427,9 +457,9 @@ export function probe(canvas, view, event) {
     if (better) { best = d; dist = k; drawnToo = d.shown; }
   }
   let estimate = null, spread = null, here = [];
-  const { f, grid, sd, nx, ny, cell, cells, head } = view;
+  const { f, window: { k, x0, y0 }, grid, sd, nx, ny, cell, cells, head } = view;
   if (grid && y >= head && y < head + f.height) {
-    const i = Math.floor(x / f.scale / cell), j = Math.floor((y - head) / f.scale / cell);
+    const i = Math.floor((x / (f.scale * k) + x0) / cell), j = Math.floor(((y - head) / (f.scale * k) + y0) / cell);
     const v = i >= 0 && i < nx && j >= 0 && j < ny ? grid[j * nx + i] : NaN;
     if (!Number.isNaN(v)) {
       estimate = v;

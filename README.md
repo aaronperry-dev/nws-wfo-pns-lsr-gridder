@@ -56,6 +56,18 @@ Dots have a white edge so they stand out on shading of the same color. Grey mean
 near enough to estimate from, which is different from little or no snow. Reports set aside as
 partial are drawn as diamonds.
 
+## Zooming and Panning
+
+- Zoom with the **+** and **−** buttons, a pinch, or Ctrl or ⌘ + scroll. Plain scrolling still
+  scrolls the page. Once zoomed, drag to move. **Reset Zoom** returns to the full map. With the
+  map focused, `+`, `-`, `0` and the arrow keys do the same.
+- The title and legend stay put. Zooming never changes a value: the analysis always covers the
+  full map. More dots, values and towns appear as there is room for them.
+- **Save PNG** saves the view shown, in the same layout and size.
+- A new search, or changing **View**, resets the zoom. The full map is as far out as it goes.
+- Close in, shading shows as its grid's square pixels, and coastlines and county lines look
+  angular, because they were simplified for viewing the full map.
+
 ## Speed and the Archive's Limits
 
 - A search is usually two requests: one for all statements and one for all storm reports.
@@ -192,6 +204,7 @@ node --test        # Node 20.3 or newer; no packages to install
 | `js/analysis.js` | kriging, terrain adjustment and the accuracy score |
 | `js/terrain.js` | elevation tiles |
 | `js/map.js` | canvas map |
+| `js/viewport.js` | zooming and panning |
 | `data/` | office list, regions and map backgrounds |
 | `tools/build_mapdata.py` | rebuilds the office list and office map backgrounds |
 | `tools/build_regions.py` | rebuilds `data/regions.json` and `data/us.json` |

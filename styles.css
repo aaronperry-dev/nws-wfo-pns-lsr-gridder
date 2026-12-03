@@ -36,7 +36,7 @@ button.primary, button.on { background: var(--accent); border-color: var(--accen
 .status p { margin: 4px 0; }
 .status .error { color: #c62828; font-weight: 600; }
 .no-map .layout { grid-template-columns: minmax(0, 1fr); }
-.no-map .toolbar, .no-map .observers, .no-map .analysis, .no-map .note, .no-map #stats, .no-map .reports { display: none; }
+.no-map .toolbar, .no-map .zoombar, .no-map .observers, .no-map .analysis, .no-map .note, .no-map #stats, .no-map .reports { display: none; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 8px; }
 .toolbar label, .set label { display: inline-flex; gap: 5px; align-items: center; }
 .set { display: flex; flex-wrap: wrap; gap: 4px 10px; }
@@ -57,7 +57,11 @@ tr.early td { color: var(--dim); font-style: italic; }
 @media (max-width: 1000px) { .layout { grid-template-columns: minmax(0, 1fr); } }
 .mapwrap { position: relative; }
 canvas { display: block; width: 100%; height: auto; border: 1px solid var(--line); background: #fff;
-  touch-action: manipulation; }
+  touch-action: pan-x pan-y; }
+#map.zoomed { touch-action: none; cursor: grab; }
+#map.dragging { cursor: grabbing; }
+.zoombar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
+.zoombar button { min-width: 36px; }
 .tip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--line);
   border-radius: 6px; padding: 4px 8px; font-size: 12px; z-index: 2; width: max-content; max-width: min(320px, 90%); }
 .note { color: var(--dim); font-size: 12.5px; }

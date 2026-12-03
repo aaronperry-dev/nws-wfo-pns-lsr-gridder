@@ -98,18 +98,63 @@ export function countyLines(file) {
 }
 
 /**
+ * Joins county outlines from several files, drawing each border once. Neighbouring files hold
+ * the same counties simplified differently, which shows as doubled lines. A segment is left
+ * out when an earlier line already runs between its two ends, so give the finest set first.
+ */
+export function mergeLines(sets) {
+  const seen = new Map();            // "lon,lat" -> [line number, position along it] pairs
+  const merged = [];
+  let number = 0;
+  const lengths = [];                // of closed lines, for stepping past where they join
+  const covered = (p, q) => (seen.get(String(p)) || []).some(([a, i]) => (seen.get(String(q)) || []).some(([b, j]) => {
+    const steps = Math.abs(i - j);
+    return a === b && Math.min(steps, lengths[a] ? lengths[a] - steps : steps) <= 8;
+  }));
+  for (const lines of sets) {
+    for (const line of lines) {
+      let part = null;
+      for (let i = 1; i < line.length; i++) {
+        if (covered(line[i - 1], line[i])) part = null;
+        else if (part) part.push(line[i]);
+        else merged.push(part = [line[i - 1], line[i]]);
+      }
+      const closed = String(line[0]) === String(line[line.length - 1]);
+      lengths[number] = closed ? line.length - 1 : 0;
+      line.forEach((point, i) => {
+        if (closed && i === line.length - 1) return;
+        const key = String(point);
+        if (!seen.has(key)) seen.set(key, []);
+        seen.get(key).push([number, i]);
+      });
+      number++;
+    }
+  }
+  return merged;
+}
+
+/** Degrees across a file's own area: its outlines were simplified in proportion to this. */
+function span(file) {
+  let west = Infinity, south = Infinity, east = -Infinity, north = -Infinity;
+  for (const ring of file.area) {
+    for (const [x, y] of ring) {
+      west = Math.min(west, x); east = Math.max(east, x);
+      south = Math.min(south, y); north = Math.max(north, y);
+    }
+  }
+  return Math.max(east - west, north - south);
+}
+
+/**
  * The map background for more than one office. `us` is data/us.json; `files` are the
  * data/map files of the offices, for their outlines and (for smaller areas) counties.
  */
 export function mergeBase(area, us, files) {
-  const counties = new Map();
-  if (area.offices.length <= LARGE) {
-    for (const file of files) for (const line of countyLines(file)) counties.set(`${line.length} ${line[0]}`, line);
-  }
+  const finest = area.offices.length <= LARGE ? [...files].sort((a, b) => span(a) - span(b)) : [];
   return {
     area: area.states ? [...area.states].flatMap(code => us.states[code] || []) : files.flatMap(f => f.area),
     states: Object.values(us.states).flat(),
-    counties: [...counties.values()],
+    counties: mergeLines(finest.map(countyLines)),
     foreign: us.foreign,
     cities: us.cities,
   };

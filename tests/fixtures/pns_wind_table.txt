@@ -1,0 +1,43 @@
+
+347 
+NOUS43 KAPX 271315
+PNSAPX
+MIZ016>018-020>036-041-042-086>088-095>099-280115-
+
+Public Information Statement
+National Weather Service Gaylord MI
+815 AM EST Tue Dec 27 2022
+
+...HIGHEST WIND REPORTS FROM FRIDAY 12/23/2022 - SATURDAY 12/24/2022...
+
+Location                     Speed     Time/Date       Lat/Lon        
+
+...Alcona County...
+Barton City                  43 MPH    0446 PM 12/23   44.66N/83.59W        
+
+...Alpena County...        
+Alpena - Phelps Collins      48 MPH    0106 PM 12/23   45.07N/83.57W        
+             
+...Antrim County...
+Central Lake                 52 MPH    1200 PM 12/24   45.12N/85.31W        
+
+...Benzie County...
+Frankfort - Dow Memorial     44 MPH    0655 PM 12/23   44.63N/86.20W        
+Bear                         43 MPH    1108 PM 12/24   44.76N/86.06W        
+
+...Charlevoix County...
+Charlevoix - Municipal Arpt  53 MPH    0115 PM 12/24   45.30N/85.27W               
+Beaver Island                40 MPH    0255 PM 12/23   45.70N/85.57W        
+
+...Cheboygan County...
+Cheboygan - Cheboygan County 45 MPH    0835 AM 12/24   45.65N/84.52W        
+Indian River                 44 MPH    0520 PM 12/23   45.40N/84.61W                
+
+...Chippewa County...
+Point Iroquois, MI           54 MPH    0654 AM 12/24   46.48N/84.63W                        
+S.W. Pier, MI                45 MPH    1006 AM 12/24   46.50N/84.37W        
+Sault Ste Marie - Municipal  44 MPH    0958 AM 12/24   46.47N/84.37W                
+Little Rapids, MI            40 MPH    0724 AM 12/24   46.49N/84.30W
+
+$$
+

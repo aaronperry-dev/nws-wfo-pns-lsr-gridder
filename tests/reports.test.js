@@ -23,7 +23,7 @@ test("metadata block", () => {
   assert.equal(info.headline, "SNOWFALL REPORTS");
   assert.deepEqual(reports.map(r => [r.name, r.element, r.value]), [
     ["Kennebunk 1.8 WNW", "snow", 1], ["Durham", "snow", 2],
-    ["3 E South Madison", "depth", 19], ["York", "precip", R.TRACE]]);
+    ["3 E South Madison", "depth", 19], ["York", "precip", R.TRACE], ["York", "gust", 45]]);  // freezing rain is not mapped
   assert.equal(reports[0].period, "24 h");
   assert.equal(reports[1].source, "");
 });
@@ -52,10 +52,10 @@ const lsr = (props, lon = -70.58, lat = 43.39) => ({ geometry: { coordinates: [l
   typetext: "SNOW", magnitude: "5", unit: "inch", city: "2 WNW Kennebunk", valid: "2026-02-23T12:00:00Z",
   product_id: "202602231300-KGYX-NWUS51-LSRGYX", source: "COCORAHS", ...props } });
 
-test("storm reports: only snow and rain amounts", () => {
+test("storm reports: snow, rain and wind speeds, and nothing else", () => {
   const got = R.parseLsr({ features: [lsr({}), lsr({ typetext: "NON-TSTM WND GST", unit: "MPH" }),
-    lsr({ typetext: "RAIN", magnitude: "0.0001" }), lsr({ magnitude: null })] });
-  assert.deepEqual(got.map(r => [r.element, r.value]), [["snow", 5], ["precip", R.TRACE]]);
+    lsr({ typetext: "RAIN", magnitude: "0.0001" }), lsr({ magnitude: null }), lsr({ typetext: "HAIL", unit: "Inch" })] });
+  assert.deepEqual(got.map(r => [r.element, r.value]), [["snow", 5], ["gust", 5], ["precip", R.TRACE]]);
 });
 
 const report = extra => ({ kind: "PNS", element: "snow", value: 4, lat: 43.3932, lon: -70.5806,

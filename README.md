@@ -2,10 +2,13 @@
 
 Pick a National Weather Service forecast office, several offices or a region, and a storm date or
 date range. The page fetches their public information statements (PNS) and local storm reports
-(LSR), maps each location's snowfall, precipitation or snow depth, and grids the values.
+(LSR), maps each location's snowfall, precipitation, snow depth, wind gust or wind speed, and
+grids the values.
 
-When a storm has no reports to map, the page maps NOAA's MRMS radar-and-gauge precipitation
-analysis for the same dates instead (see [When There Are No Reports](#when-there-are-no-reports-mrms)).
+When a storm has no snowfall, precipitation or snow depth reports to map, the page maps NOAA's MRMS
+radar-and-gauge precipitation analysis for the same dates instead (see
+[When There Are No Reports](#when-there-are-no-reports-mrms)). MRMS has no wind, so wind maps come
+from reports only (see [Wind Speed and Gusts](#wind-speed-and-gusts)).
 
 Live site (after the first deployment): https://aaronperry-dev.github.io/nws-wfo-pns-lsr-gridder/
 
@@ -20,7 +23,7 @@ Unofficial. Not an NWS product.
    analysis, which is also what the page falls back on when there are none.
 3. Press **Get reports**.
 
-On the map you can switch element, view, smoothing, shading, dots and values, filter by observer type
+On the map you can switch element (Snowfall, Precipitation, Snow depth, Wind gust, Wind speed), view, smoothing, shading, dots and values, filter by observer type
 (for example CoCoRaHS only), click a dot to leave a suspect report out, save a PNG and download
 a CSV. The address bar holds the search, so it can be bookmarked or shared.
 
@@ -50,7 +53,9 @@ Examples: `?office=GYX&start=2026-02-22&end=2026-02-23&source=both`,
 If a search finds no snowfall, precipitation or snow depth report with coordinates (in the
 sources you chose), the page maps [MRMS Multi-Sensor QPE Pass 2](https://www.nssl.noaa.gov/projects/mrms/)
 for the same dates and says so. It does this only when both archive requests succeeded: a failed
-request proves nothing about whether reports exist. **MRMS radar-gauge estimate only** in the
+request proves nothing about whether reports exist. Wind reports do not count either way: MRMS
+has no wind or gust product, so a day with wind reports and no rain or snow reports opens on the
+**Wind gust** map, with the MRMS **Precipitation** map one click away. **MRMS radar-gauge estimate only** in the
 Reports menu (`source=mrms`) asks for it directly.
 
 - **What it is.** NOAA's national radar precipitation analysis, corrected with rain gauges, on a
@@ -73,8 +78,43 @@ Reports menu (`source=mrms`) asks for it directly.
 - **Where it works.** Dates from 14 October 2020 (when the Pass 2 files begin). The contiguous
   states use the CONUS domain, and offices in Alaska, Hawaii, Puerto Rico and Guam use their own.
   Screening of partial reports and the "Snow ended" time do not apply to it.
-- **Only when there are none.** It does not fill gaps in a search that has some reports, such as
-  one office of several with none. Where reports exist the page shows them and nothing else.
+- **Only when there are none.** It does not fill gaps in a search that has some rain or snow
+  reports, such as one office of several with none. Where those reports exist the page shows them
+  and nothing else.
+
+## Wind Speed and Gusts
+
+**Wind gust** and **Wind speed** (sustained) are mapped from reports, in mph, and gridded like the
+other elements (kriging or Barnes, Keep reported amounts, Terrain adjustment, hovering, statistics,
+CSV and PNG). Both use the colors and whole-mph steps of the NWS Portland/Gray wind gust graphic:
+0-5, 6-10, 11-15 ... 141-150 mph. A value is placed in its step once rounded to a whole mph.
+
+- **Where the reports come from.**
+  - PNS `**METADATA**` blocks: `PKGUST` (peak gust) is a gust and `PKSUST` (peak sustained wind)
+    is wind speed.
+  - Printed PNS tables that give coordinates, such as "Highest Wind Reports". A heading with
+    "gust" in it is gusts, one with "sustained" is wind speed, and one about wind with neither is
+    read as gusts, because such tables list peak winds. A heading with both words is skipped, and
+    so is a wind chill table.
+  - LSR `TSTM WND GST`, `NON-TSTM WND GST` and `MARINE TSTM WIND` are gusts and `HIGH SUST WINDS`
+    is wind speed.
+- **What is left out.** Wind damage, tornado and hurricane reports (they give no speed), wind chill,
+  a trace or zero, and any speed in a unit that is not mph or knots. Knots are converted to whole mph.
+  CoCoRaHS does not observe wind, so the CoCoRaHS box is empty for wind.
+- **Peaks, not totals.** A location shows its **highest** report in the window, and nothing is
+  added. Because a peak can come at any time, the partial-report screening does not apply and the
+  Average miss is scored on every report, not the later half. The time box becomes **Use reports
+  after**, which sets earlier reports aside.
+- **Observers.** A new **Mesonet / automated** box holds the networks most wind reports come from
+  (mesonets, CWOP, RAWS, AWS, buoys, C-MAN, NOS). ASOS and AWOS stay under Official. This also
+  moves such stations out of "Other / not given" for rain and snow.
+- **Reading the map.** Reports are mostly of strong wind, which is what gets written up, so the
+  shading between them is an estimate and the quiet places are not necessarily calm. Gusts at
+  exposed summits and the coast are point values and can spread a long way under kriging: check
+  **Average miss**, and try Terrain adjustment, which for wind is mph per 100 m and is applied
+  only where it can be told apart from zero. For the Dec 23-24 2022 storm it lowered GYX's average
+  miss from 8.0 to 6.3 mph (+6.3 mph per 100 m, driven by Mount Washington's 151 mph) and was
+  correctly left off for BOX, where the fit was not distinguishable from zero.
 
 ## How the Map Avoids Clutter
 
@@ -160,13 +200,13 @@ partial are drawn as diamonds.
   two-pass Barnes (Local, Standard or Broad). Kriging smooths away half of the fitted
   report-to-report noise. Barnes is held within the range of the reports within 30 km (or the
   nearest 4). With kriging, hovering also shows one standard deviation of the estimate.
-- **Terrain adjustment** (off by default) fits inches per 100 m of elevation, together with a
+- **Terrain adjustment** (off by default) fits inches (mph for wind) per 100 m of elevation, together with a
   broad horizontal trend, separately for each office on the map. It is applied only where that
   figure can be told apart from zero, and never extrapolates above the highest report.
 - **Fine detail** halves the width of the grid's pixels, to about 0.4 km for most offices
   (coarser for large areas). It works with or without the other options and for any size of
   area. It sharpens terrain shape and lets fewer reports share a pixel; it adds no observations.
-- **Average miss** predicts each report from the later half of the storm from all the others.
+- **Average miss** predicts each report from the later half of the storm (every report, for wind) from all the others.
   Lower is better. It scores the smooth surface, before reported amounts are restored, and says
   nothing about places far from any report, such as high summits.
 
@@ -216,13 +256,16 @@ was 6.5 in. That is one rain storm, and not snow.
 
 ## Limits
 
-- Ice, freezing rain, sleet, wind and temperature reports are not mapped.
+- Ice, freezing rain, sleet, temperature and wind chill reports are not mapped, and neither are wind
+  damage reports, which have no speed.
 - Only reports with coordinates can be mapped. Some offices write statements without them;
   those are listed on the page with nothing mapped. LSR reports are usually the fallback.
 - PNS text is written differently by each office. The page reads the `**METADATA**` block when
   there is one, and otherwise common table layouts. Check surprising values against the linked
   statement.
 - PNS products issued up to three days after the window are searched.
+- A printed wind table is read only if it gives coordinates. An office that lists wind without them
+  adds nothing (its `**METADATA**` block or its LSRs may). A table headed only "wind" is read as gusts.
 - MRMS suits rain best. It is liquid only (it does not estimate snowfall or snow depth), and each
   block is an average that smooths over small features. Check it against any nearby reports.
 
@@ -238,7 +281,7 @@ Map backgrounds: NWS county warning area boundaries, US Census Bureau state and 
 Natural Earth countries and lakes, and city names from [GeoNames](https://www.geonames.org/)
 (CC BY 4.0).
 
-MRMS precipitation (only when there are no reports, or when asked for) comes from NOAA's open data on
+MRMS precipitation (only when there are no snow, rain or snow depth reports, or when asked for) comes from NOAA's open data on
 AWS, [`noaa-mrms-pds`](https://registry.opendata.aws/noaa-mrms-pds/), whose files allow reading from
 any web page:
 `https://noaa-mrms-pds.s3.amazonaws.com/CONUS/MultiSensor_QPE_24H_Pass2_00.00/YYYYMMDD/MRMS_MultiSensor_QPE_24H_Pass2_00.00_YYYYMMDD-HH0000.grib2.gz`
@@ -278,7 +321,7 @@ node --test        # Node 20.3 or newer; no packages to install
 | Path | Contents |
 | --- | --- |
 | `index.html`, `styles.css`, `js/app.js` | the dashboard |
-| `js/reports.js` | PNS and LSR parsing, time windows, combining |
+| `js/reports.js` | PNS and LSR parsing (snow, rain, snow depth, wind), units, time windows, combining |
 | `js/mrms.js` | MRMS: choosing and reading files, adding them up, making reports from blocks |
 | `js/archive.js` | archive requests, their queue and cache |
 | `js/areas.js` | offices, regions and storm windows |
@@ -291,7 +334,7 @@ node --test        # Node 20.3 or newer; no packages to install
 | `tools/build_mapdata.py` | rebuilds the office list and office map backgrounds |
 | `tools/build_regions.py` | rebuilds `data/regions.json` and `data/us.json` |
 | `tools/build_lakes.py` | rebuilds `data/lakes.json`, the lakes on the Canadian border |
-| `tests/` | tests, small sample statements and a real MRMS file (Guam, `mrms_guam_01h.grib2.gz`) |
+| `tests/` | tests, small sample statements (including real wind tables from the Dec 2022 storm) and a real MRMS file (Guam, `mrms_guam_01h.grib2.gz`) |
 | `.github/workflows/deploy.yml` | tests, builds and deploys the site |
 
 ### Rebuilding the Map Backgrounds

@@ -1,0 +1,43 @@
+
+656 
+NOUS41 KCAR 242126
+PNSCAR
+MEZ001>006-010-011-015>017-029>032-250926-
+
+Public Information Statement
+National Weather Service Caribou ME
+426 PM EST Sat Dec 24 2022
+
+...Highest Wind Reports from the Dec 23-24 Storm...
+
+Location                     Speed     Time/Date       Provider             
+
+...Maine...
+
+...Aroostook County...
+Frenchville Airport          77 MPH    0854 PM 12/23   ASOS                 
+2 S Connor                   65 MPH    0534 PM 12/23   NWS Employee         
+1 N Fort Fairfield           64 MPH    0746 PM 12/23   Public               
+Caribou                      62 MPH    0629 PM 12/23   ASOS                 
+2 SSE Castle Hill            62 MPH    0822 PM 12/23   NWS Employee         
+Caribou                      59 MPH    0941 PM 12/23   Trained Spotter      
+1 E Houlton                  55 MPH    0601 PM 12/23   ASOS                 
+Presque Isle                 50 MPH    0752 PM 12/23   CWOP                 
+Clayton Lake                 46 MPH    0206 PM 12/23   AWOS                 
+Linneus                      44 MPH    0530 PM 12/23   CWOP                 
+Caribou                      43 MPH    0740 PM 12/23   CWOP                 
+2 ENE Smyrna Mills           42 MPH    0539 PM 12/23   AWS                  
+
+
+**METADATA**
+:12/23/2022,0539 PM, ME, Aroostook, 2 ENE Smyrna Mills, , , 46.143, -68.1133, PKGUST, 42, mph, AWS, Peak Wind Gust,
+:12/23/2022,0740 PM, ME, Aroostook, Caribou, , , 46.9398, -68.0052, PKGUST, 43, mph, CWOP, Peak Wind Gust,
+:12/23/2022,0530 PM, ME, Aroostook, Linneus, , , 46.0673, -67.9853, PKGUST, 44, mph, CWOP, Peak Wind Gust,
+:12/23/2022,0206 PM, ME, Aroostook, Clayton Lake, , , 46.6167, -69.5167, PKGUST, 46, mph, AWOS, Peak Wind Gust,
+:12/23/2022,0752 PM, ME, Aroostook, Presque Isle, , , 46.6963, -68.033, PKGUST, 50, mph, CWOP, Peak Wind Gust,
+:12/23/2022,0601 PM, ME, Aroostook, 1 E Houlton, , , 46.12, -67.8, PKGUST, 55, mph, ASOS, Peak Wind Gust,
+:12/23/2022,0941 PM, ME, Aroostook, Caribou, , , 46.86157000000003, -68.00990499999995, PKGUST, 59, mph, Trained Spotter, Peak Wind Gust,
+:12/23/2022,0629 PM, ME, Aroostook, Caribou, , , 46.8667, -68.0167, PKGUST, 62, mph, ASOS, Peak Wind Gust,
+
+$$
+

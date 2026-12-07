@@ -220,7 +220,8 @@ export function layoutDots(spots, spacing, blocked = () => false) {
 /**
  * options: {office, base, points, excluded:Set, ramp, title, period, sourceLine,
  *           extent, smooth, shading, keep, dots, values, clip, method, terrain, fine, note, zoom, noData}.
- * `noData` names the grey of the key, "No Nearby Reports" unless given.
+ * `noData` names the grey of the key, "No Nearby Reports" unless given. `unit` is the word beside the
+ * color bar, "Inches" unless given.
  * `zoom` ({k, lon, lat} or null) picks the part of the map to draw; the analysis ignores it.
  * A point with `early: true` is drawn as a diamond and takes no part in the shading.
  * Returns what hovering needs, with the fitted terrain trend and whether it was applied.
@@ -401,7 +402,7 @@ export function drawMap(canvas, options) {
   ctx.fillStyle = "#555"; ctx.fillText(note, W - 12, 45);
   ctx.textAlign = "left";
 
-  const items = legend(ramp), top = HEAD + f.height + 8, step = 34;
+  const items = legend(ramp), top = HEAD + f.height + 8, step = items.length > 15 ? 30 : 34;
   ctx.font = "10px system-ui,sans-serif";
   items.forEach(([label, color], i) => {
     const x = 12 + i * step;
@@ -410,7 +411,7 @@ export function drawMap(canvas, options) {
   });
   ctx.strokeStyle = "#0006"; ctx.strokeRect(12, top, items.length * step, 13);
   ctx.font = "11px system-ui,sans-serif";
-  ctx.fillStyle = "#111"; ctx.fillText("Inches", 20 + items.length * step, top + 11);
+  ctx.fillStyle = "#111"; ctx.fillText(options.unit || "Inches", 20 + items.length * step, top + 11);
   const keys = [];
   if (shaded) {
     keys.push([options.noData || "No Nearby Reports", x => {

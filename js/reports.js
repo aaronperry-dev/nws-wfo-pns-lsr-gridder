@@ -1,14 +1,19 @@
 // Reading PNS statements and LSR features into one kind of report, and combining them.
 // Pure functions: no page and no network, so they run under `node --test` as well.
 
+// unit: "in" or "mph". places: decimals shown for an estimate. total: a running total (snow,
+// rain) rather than a peak (wind). heading: how the map's title names it, if not by its label.
 export const ELEMENTS = {
-  snow:   { label: "Snowfall",      ramp: "snow" },
-  precip: { label: "Precipitation", ramp: "qpf" },
-  depth:  { label: "Snow depth",    ramp: "snow" },
+  snow:   { label: "Snowfall",      ramp: "snow", unit: "in",  places: 1, total: true },
+  precip: { label: "Precipitation", ramp: "qpf",  unit: "in",  places: 2, total: true },
+  depth:  { label: "Snow depth",    ramp: "snow", unit: "in",  places: 1, total: true },
+  gust:   { label: "Wind gust",     ramp: "wind", unit: "mph", places: 0, total: false },
+  wind:   { label: "Wind speed",    ramp: "wind", unit: "mph", places: 0, total: false, heading: "Sustained Wind Speed" },
 };
+export const UNITS = { in: { word: "inches", title: "Inches" }, mph: { word: "mph", title: "MPH" } };
 
 export const TRACE = 0.001;
-export const GROUPS = ["CoCoRaHS", "COOP", "Trained spotter", "Official", "Public", "Other / not given", "MRMS"];
+export const GROUPS = ["CoCoRaHS", "COOP", "Trained spotter", "Official", "Mesonet / automated", "Public", "Other / not given", "MRMS"];
 
 // ------------------------------------------------------------------ time
 
@@ -66,6 +71,24 @@ export function amount(text) {
 
 export const showAmount = v => (v > 0 && v <= TRACE ? "T" : String(Math.round(v * 100) / 100));
 
+const KNOT = 1.150779;          // mph in a knot
+const MOST_MPH = 250;           // faster than any wind measured: a typing slip or another quantity
+
+/**
+ * A reported number in the unit the element is mapped in (inches, or mph), or null when its unit
+ * is the wrong kind: an amount of snow in mph, or a wind chill in degrees. Knots become whole mph.
+ * A wind speed needs a real number: a trace, nought or a wild value is not one.
+ */
+export function inUnit(element, value, unit) {
+  const u = String(unit ?? "").trim().toLowerCase().replace(/\./g, "");
+  if (value === null || !Number.isFinite(value)) return null;
+  if (ELEMENTS[element].unit === "in") return /^in/.test(u) ? value : null;
+  if (value <= TRACE || value > MOST_MPH) return null;
+  if (/^(mph|mi\/h|mi\/hr)$/.test(u)) return value;
+  if (/^(kt|kts|knot|knots)$/.test(u)) return Math.round(value * KNOT);
+  return null;
+}
+
 export function sourceGroup(source) {
   const s = String(source || "").toUpperCase();
   if (/^MRMS/.test(s)) return "MRMS";
@@ -73,6 +96,8 @@ export function sourceGroup(source) {
   if (/\bCO-?OP\b|COOPERATIVE/.test(s)) return "COOP";
   if (/SPOTTER/.test(s)) return "Trained spotter";
   if (/ASOS|AWOS|OFFICIAL|NWS (OFFICE|EMPLOYEE)/.test(s)) return "Official";
+  // the networks of automatic stations that most wind reports come from
+  if (/MESONET|CWOP|RAWS|\bAWS\b|BUOY|C-?MAN|NWLON|\bNOS\b|SNOTEL|WEATHERFLOW|WEATHER STATION/.test(s)) return "Mesonet / automated";
   if (/PUBLIC|MEDIA|SOCIAL|HAM|AMATEUR/.test(s)) return "Public";
   return "Other / not given";
 }
@@ -150,6 +175,9 @@ export function productInfo(text) {
 /** Map a PNS or metadata type name to a mapped element, or null. */
 export function pnsElement(kind, note = "") {
   const k = kind.toUpperCase(), n = note.toUpperCase();
+  // peak gust and peak sustained wind, the only wind types the machine-readable block has
+  if (/^PKGUST$/.test(k)) return "gust";
+  if (/^PKSUST$/.test(k)) return "wind";
   if (/WATER|SWE|ICE|FREEZ|SLEET/.test(k)) return null;
   if (/^SNOW_?D(EPTH)?$/.test(k) || /DEPTH|ON GROUND/.test(k + " " + n)) return /SNOW/.test(k) ? "depth" : null;
   if (k.startsWith("SNOW")) return "snow";
@@ -175,9 +203,10 @@ function metadataReports(lines, timeZone) {
     if (at < 0 || !date || !clock) continue;
     const kind = f[at + 2], note = f.slice(at + 6).join(" ").trim();
     const element = pnsElement(kind, note);
-    const value = amount(f[at + 3]);
-    const lat = +f[at], lon = +f[at + 1];
-    if (!element || value === null || !/^in/i.test(f[at + 4]) || !validSpot(lat, lon)) continue;
+    const value = element ? inUnit(element, amount(f[at + 3]), f[at + 4]) : null;
+    // to about 10 m: archived coordinates can carry digits like 46.86157000000003
+    const lat = Math.round(+f[at] * 1e4) / 1e4, lon = Math.round(+f[at + 1] * 1e4) / 1e4;
+    if (!element || value === null || !validSpot(lat, lon)) continue;
     const place = f.slice(4, at);
     let name = place.filter(Boolean).join(", ");
     // some offices give town, miles, direction as separate fields
@@ -196,12 +225,20 @@ function metadataReports(lines, timeZone) {
 }
 
 // "Location   Amount  Time/Date   [Provider]  Lat/Lon"
-const TIMED_ROW = /^\s*(\S.*?)\s{2,}(?:[EMU]\s+)?(T|TRACE|\d*\.?\d+)(?:\s*(IN|INCH|INCHES))?\s+(\d{1,2})(\d\d)\s*([AP])M\s+(\d{1,2})\/(\d{1,2})\b(.*?)(\d{1,2}\.\d+)\s*([NS])\s*\/\s*(\d{1,3}\.\d+)\s*([EW])/i;
+const TIMED_ROW = /^\s*(\S.*?)\s{2,}(?:[EMU]\s+)?(T|TRACE|\d*\.?\d+)(?:\s*(IN|INCH|INCHES|MPH|KTS?|KNOTS?))?\s+(\d{1,2})(\d\d)\s*([AP])M\s+(\d{1,2})\/(\d{1,2})\b(.*?)(\d{1,2}\.\d+)\s*([NS])\s*\/\s*(\d{1,3}\.\d+)\s*([EW])/i;
 // "Location   M 1.8   24   43.62N   84.05W"
 const PLAIN_ROW = /^\s*(\S.*?)\s{2,}(?:[EMU]\s+)?(T|TRACE|\d*\.?\d+)(?:\s+(\d{1,3}))?\s{2,}(\d{1,2}\.\d+)\s*([NS])\s+(\d{1,3}\.\d+)\s*([EW])\s*$/i;
 
+/**
+ * Which element a table's heading is about. A heading about wind with no word for sustained
+ * wind is read as gusts: such tables ("Highest Wind Reports", "Peak Wind") list peak winds.
+ */
 function titleElement(title) {
-  if (/ICE|FREEZING|SLEET|WATER|WIND|CHILL|TEMP|PEAK|GUST/.test(title)) return null;
+  if (/\bICE\b|FREEZING|SLEET|WATER|CHILL|TEMP/.test(title)) return null;
+  if (/\bWINDS?\b|\bGUSTS?\b/.test(title)) {
+    const gust = /\bGUSTS?\b/.test(title), sustained = /SUSTAINED|\bSUST\b/.test(title);
+    return gust && sustained ? null : sustained ? "wind" : "gust";
+  }
   if (/DEPTH|ON (THE )?GROUND/.test(title)) return /SNOW/.test(title) ? "depth" : null;
   if (/SNOW/.test(title)) return "snow";
   return /RAIN|PRECIP/.test(title) ? "precip" : null;
@@ -220,6 +257,10 @@ function tableReports(lines, info, timeZone) {
     if (!timed && !plain) {
       if (/(REPORTS?|TOTALS?)\b/i.test(text) && /SNOW|RAIN|PRECIP|SLEET|ICE|FREEZ|WIND|CHILL|TEMP|GUST/i.test(text)) {
         title = text.toUpperCase();
+      } else if (/\b(WINDS?|GUSTS?)\b/i.test(text) && /\b(GUSTS?|PEAK|HIGHEST|STRONGEST|MAXIMUM|SUSTAINED)\b/i.test(text)
+                 && !/CHILL/i.test(text) && text.length < 120 && (dotted || !/[a-z]/.test(text))) {
+        // a wind heading with no "reports" in it; a sentence of prose does not count as one
+        title = text.toUpperCase();
       } else if (dotted && !/\d|REPORT/i.test(dotted[1])) {
         state = dotted[1].trim();
         county = "";
@@ -228,10 +269,14 @@ function tableReports(lines, info, timeZone) {
     }
     const element = titleElement(title);
     if (!element) continue;
+    const wind = ELEMENTS[element].unit === "mph";
+    if (wind && !timed) continue;               // wind rows always give a time
     let value, lat, lon, time, source = "", period = "";
     if (timed) {
-      if (!timed[3] && /°|\bF\b|MPH/.test(timed[9])) continue;
-      value = amount(timed[2]);
+      if (wind) value = inUnit(element, amount(timed[2]), timed[3] || "mph");
+      else if (timed[3] && !/^in/i.test(timed[3])) continue;       // snow reported in mph is not snow
+      else if (!timed[3] && /°|\bF\b|MPH/.test(timed[9])) continue;
+      else value = amount(timed[2]);
       lat = +timed[10] * (timed[11].toUpperCase() === "S" ? -1 : 1);
       lon = +timed[12] * (timed[13].toUpperCase() === "W" ? -1 : 1);
       source = timed[9].trim();
@@ -272,7 +317,10 @@ export function parsePns(text, timeZone) {
 
 // ------------------------------------------------------------------ LSR
 
-const LSR_TYPES = { SNOW: "snow", RAIN: "precip", "HEAVY RAIN": "precip", "SNOW DEPTH": "depth" };
+// Wind damage reports have no speed, and a wind chill is a temperature: neither can be mapped here.
+const LSR_TYPES = { SNOW: "snow", RAIN: "precip", "HEAVY RAIN": "precip", "SNOW DEPTH": "depth",
+                    "TSTM WND GST": "gust", "NON-TSTM WND GST": "gust", "MARINE TSTM WIND": "gust",
+                    "HIGH SUST WINDS": "wind" };
 
 /** Mappable reports from the storm report GeoJSON. */
 export function parseLsr(geojson) {
@@ -280,17 +328,17 @@ export function parseLsr(geojson) {
   for (const feature of geojson.features || []) {
     const p = feature.properties || {};
     const element = LSR_TYPES[String(p.typetext || "").toUpperCase()];
-    if (!element || p.magnitude === null || p.magnitude === "" || !/^in/i.test(p.unit || "")) continue;
-    let value = Number(p.magnitude);
-    if (!Number.isFinite(value) || value < 0) continue;
-    if (value > 0 && value < 0.005) value = TRACE;
+    if (!element || p.magnitude === null || p.magnitude === "") continue;
+    let value = inUnit(element, Number(p.magnitude), p.unit);
+    if (value === null || value < 0) continue;
+    if (value > 0 && value < 0.005 && ELEMENTS[element].unit === "in") value = TRACE;
     const [lon, lat] = feature.geometry?.coordinates || [p.lon, p.lat];
     const time = Date.parse(p.valid);
     if (!validSpot(+lat, +lon) || Number.isNaN(time)) continue;
     const issued = /^(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)/.exec(p.product_id || "");
     found.push({ kind: "LSR", office: p.wfo || "", element, value, lat: +lat, lon: +lon, name: properName(p.city || "Unnamed"),
                  state: p.st || p.state || "", county: p.county || "", source: p.source || "",
-                 time, period: "", remark: p.remark || "", productId: p.product_id || null,
+                 time, period: "", remark: p.remark || "", estimated: p.qualifier === "E", productId: p.product_id || null,
                  issued: issued ? Date.UTC(+issued[1], +issued[2] - 1, +issued[3], +issued[4], +issued[5]) : time });
   }
   return found;
@@ -405,17 +453,34 @@ export function select(reports, { element, from, to, groups }) {
     && (!groups || groups.has(sourceGroup(r.source))));
 }
 
+/**
+ * Whether any snow, rain or snow depth report falls in the window. When none does, the page maps
+ * MRMS precipitation instead. Wind reports do not count: MRMS has no wind, and has no say in them.
+ */
+export const hasTotals = (reports, from, to) => reports.some(r => r.time >= from && r.time < to && ELEMENTS[r.element]?.total);
+
+/**
+ * What to open on: snowfall when there is any, else the first thing reported, and the MRMS
+ * estimate only when nothing was reported. Null when the window holds no report.
+ */
+export function openingElement(reports, from, to) {
+  const inWindow = reports.filter(r => r.time >= from && r.time < to);
+  const has = list => Object.keys(ELEMENTS).filter(e => list.some(r => r.element === e));
+  const seen = has(inWindow.filter(r => r.kind !== "MRMS")), have = seen.length ? seen : has(inWindow);
+  return have.find(e => e === "snow" && inWindow.some(r => r.element === e && r.value > 0)) || have[0] || null;
+}
+
 /** When a report is shown as observed: an MRMS total is dated at the end of its period, a minute later than the storm window holds it. */
 export const shownTime = r => (r.kind === "MRMS" ? r.time + 60000 : r.time);
 
-export function toCsv(rows, timeZone) {
+export function toCsv(rows, timeZone, unit = "in") {
   const when = new Intl.DateTimeFormat("sv-SE", { timeZone, dateStyle: "short", timeStyle: "short" });
   const cell = v => {
     let s = String(v ?? "");
     if (/^[=+@\t\r]|^-(?![\d.])/.test(s)) s = "'" + s;    // keep spreadsheets from running it
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
-  const head = ["location", "county", "state", "amount_in", "trace", "observed_local", "observer",
+  const head = ["location", "county", "state", `amount_${unit}`, "trace", "observed_local", "observer",
                 "report_type", "latitude", "longitude", "reports_at_location", "product_id"];
   return [head.join(",")].concat(rows.map(r => [
     r.name, r.county, r.state, r.value <= TRACE && r.value > 0 ? 0 : r.value,

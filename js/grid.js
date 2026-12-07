@@ -1,22 +1,31 @@
 // Barnes analysis and color scales, carried over from the GYX Wire report map.
 
-// (lower bound in inches, color). The same steps color the grid, the dots and the key.
+// (lower bound in the element's unit, color). The same steps color the grid, the dots and the key.
+// A step may carry a third item, the label the key shows for it (otherwise its lower bound).
 export const RAMPS = {
   qpf: [[0.01, "#c7e9c0"], [0.10, "#a1d99b"], [0.25, "#74c476"], [0.50, "#31a353"], [1.00, "#006d2c"],
         [1.50, "#ffff8a"], [2.00, "#ffcc4f"], [3.00, "#fe8d3c"], [4.00, "#fc4e2a"], [6.00, "#d61a1c"],
         [8.00, "#ad0026"], [10.0, "#700026"], [15.0, "#3b0030"], [20.0, "#4c0073"], [30.0, "#ffdbff"]],
   snow: [[0, "#bdd7e7"], [1, "#6baed6"], [2, "#3182bd"], [3, "#08519c"], [4, "#082694"], [6, "#ffff96"],
          [8, "#ffc400"], [12, "#ff8700"], [18, "#db1400"], [24, "#9e0000"], [30, "#690000"], [36, "#360000"]],
+  // Wind speed and gusts in mph, in the NWS Portland/Gray wind graphics' whole-mph steps (0-5, 6-10,
+  // 11-15 ... 141-150). A step starts half a mph below its label, so that 5.6 mph falls in 6-10 as it
+  // would if rounded to a whole number.
+  wind: [[0, "#103f78", "0"], [5.5, "#225ea8", "6"], [10.5, "#1d91c0", "11"], [15.5, "#41b6c4", "16"],
+         [20.5, "#7fcdbb", "21"], [25.5, "#b4d79e", "26"], [30.5, "#dfff9e", "31"], [35.5, "#ffffa6", "36"],
+         [40.5, "#ffe873", "41"], [45.5, "#ffc400", "46"], [50.5, "#ffaa00", "51"], [60.5, "#ff5900", "61"],
+         [70.5, "#ff0000", "71"], [80.5, "#a80000", "81"], [100.5, "#6e0000", "101"], [120.5, "#ffbee8", "121"],
+         [140.5, "#ff73df", "141"]],
 };
-export const FLOOR = { qpf: 0.005, snow: 0.05 };   // analysis values below this stay unshaded
+export const FLOOR = { qpf: 0.005, snow: 0.05, wind: 0 };   // analysis values below this stay unshaded
 // smoothing choices: [length scale km, how far from a report the shading may reach km]
 export const SMOOTH = { Local: [10, 28], Standard: [18, 40], Broad: [30, 60] };
 
-/** Labels for the color bar: "T", ".10", "1.5", ... with "+" on the last step. */
+/** Labels for the color bar: "T", ".10", "1.5", ... (or "0", "6", "11" ... for wind) with "+" on the last step. */
 export function legend(ramp) {
   const tick = v => (v < 1 ? v.toFixed(2).replace(/^0/, "") : String(v));
-  return RAMPS[ramp].map(([low, color], i, all) =>
-    [(i === 0 ? "T" : tick(low)) + (i === all.length - 1 ? "+" : ""), color]);
+  return RAMPS[ramp].map(([low, color, label], i, all) =>
+    [(label ?? (i === 0 ? "T" : tick(low))) + (i === all.length - 1 ? "+" : ""), color]);
 }
 
 /**

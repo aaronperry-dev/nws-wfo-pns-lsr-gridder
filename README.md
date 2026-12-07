@@ -4,6 +4,9 @@ Pick a National Weather Service forecast office, several offices or a region, an
 date range. The page fetches their public information statements (PNS) and local storm reports
 (LSR), maps each location's snowfall, precipitation or snow depth, and grids the values.
 
+When a storm has no reports to map, the page maps NOAA's MRMS radar-and-gauge precipitation
+analysis for the same dates instead (see [When There Are No Reports](#when-there-are-no-reports-mrms)).
+
 Live site (after the first deployment): https://aaronperry-dev.github.io/nws-wfo-pns-lsr-gridder/
 
 Unofficial. Not an NWS product.
@@ -13,7 +16,8 @@ Unofficial. Not an NWS product.
 1. Choose a region or an office, and the storm start date. The end date is optional: 14 days at
    most, or 7 for areas with more than 8 offices.
 2. Choose PNS, LSR or both. "Through noon the next day" picks up the morning observations
-   that follow a storm.
+   that follow a storm. **MRMS radar-gauge estimate only** skips the reports and maps the MRMS
+   analysis, which is also what the page falls back on when there are none.
 3. Press **Get reports**.
 
 On the map you can switch element, view, smoothing, shading, dots and values, filter by observer type
@@ -21,6 +25,7 @@ On the map you can switch element, view, smoothing, shading, dots and values, fi
 a CSV. The address bar holds the search, so it can be bookmarked or shared.
 
 Examples: `?office=GYX&start=2026-02-22&end=2026-02-23&source=both`,
+`?office=GYX&start=2025-12-19&end=2025-12-19&source=mrms`,
 `?office=GYX,BOX&start=2026-01-25&end=2026-01-27`,
 `?region=new-england&start=2026-01-25&end=2026-01-27`
 
@@ -39,6 +44,37 @@ Examples: `?office=GYX&start=2026-02-22&end=2026-02-23&source=both`,
 - Terrain adjustment fits one elevation effect per office. A fit can come out negative where
   the coast, not the ground height, set the pattern, so compare the map with it off.
 - Large searches start with value labels off.
+
+## When There Are No Reports (MRMS)
+
+If a search finds no snowfall, precipitation or snow depth report with coordinates (in the
+sources you chose), the page maps [MRMS Multi-Sensor QPE Pass 2](https://www.nssl.noaa.gov/projects/mrms/)
+for the same dates and says so. It does this only when both archive requests succeeded: a failed
+request proves nothing about whether reports exist. **MRMS radar-gauge estimate only** in the
+Reports menu (`source=mrms`) asks for it directly.
+
+- **What it is.** NOAA's national radar precipitation analysis, corrected with rain gauges, on a
+  grid about 1 km wide. Pass 2 is the version that waits longer for gauge reports than Pass 1: its
+  files appear about an hour after each hour they end.
+- **What it shows.** Inches of *liquid* precipitation, so the element is Precipitation. Snow is
+  counted as its melted water, and is where radar and gauges are least certain (gauges catch
+  snow poorly, and mountains and places far from a radar are weak spots).
+- **The period.** From local midnight on the start date to the end of the last date. "Through
+  noon the next day" is for observers' morning reports, and radar says when the rain fell, so it
+  does not extend the total. For today's storms the total stops at the newest hour that has files
+  (the page says where).
+- **How it goes on the map.** The analysis is averaged into blocks, 2 to 25 km wide so that there
+  are about 15,000 at most (the larger the area, the wider), and each block is treated as a report
+  with its own observer group, **MRMS**. Everything else works as it does with reports:
+  kriging or Barnes, Keep reported amounts, terrain adjustment, hovering, statistics, the CSV
+  and the PNG. Dots start switched off, because thousands of them would only hide the shading.
+  For a region, only blocks inside its states are kept, each labelled with its state; for
+  offices, the blocks inside their outlines and one block's width beyond.
+- **Where it works.** Dates from 14 October 2020 (when the Pass 2 files begin). The contiguous
+  states use the CONUS domain, and offices in Alaska, Hawaii, Puerto Rico and Guam use their own.
+  Screening of partial reports and the "Snow ended" time do not apply to it.
+- **Only when there are none.** It does not fill gaps in a search that has some reports, such as
+  one office of several with none. Where reports exist the page shows them and nothing else.
 
 ## How the Map Avoids Clutter
 
@@ -98,6 +134,15 @@ partial are drawn as diamonds.
   published per-address limit, one request a second, is for a different product (DSM).
 - Answers are remembered while the page is open (one minute for recent storms), so repeating a
   search, or switching display options, asks the archive for nothing.
+- MRMS files come straight from NOAA's public bucket, with at most three downloads at once. A file
+  holds the precipitation of the 1, 3, 6, 12, 24, 48 or 72 hours ending at its time, and the 24-hour
+  file is exactly the sum of the 24 hourly files (checked cell by cell, for one day), so a storm is a
+  handful of files: a day is one (about 6 MB), a week is three (about 25 MB), and the longest search,
+  14 days, is five (about 45 MB). The page reads each
+  file a line at a time, stops after the last line it needs, and keeps only the averaged blocks,
+  so even a national search needs little memory. A file that is missing is replaced by shorter ones
+  for the same hours; an hour with no file at all is reported and the total is then low.
+  Repeating a search downloads nothing.
 
 ## Analysis Options
 
@@ -149,6 +194,13 @@ Keeping reported amounts, on the same 11 storms with the late reports predicted 
 These maps are single offices (about 0.8 km pixels). On regional and national maps more reports
 share a pixel, so fewer match exactly.
 
+MRMS was checked against gauges and against its own grid on one storm (rain, 19 and 20 December
+2025, GYX). Against 159 gauge reports of 24-hour totals taken around 7 AM on the 20th, the analysis
+read 0.65 in on average where the gauges read 0.63 in (mean absolute difference 0.13 in, correlation
+0.79; the largest miss was Mount Washington). Gridded from blocks 3 to 4 km wide, the map for the 24 hours
+ending 23Z on the 19th differs from MRMS's own 1 km grid by 0.02 in on average, where the storm's peak
+was 6.5 in. That is one rain storm, and not snow.
+
 ## What the Numbers Mean
 
 - Dates are local to the chosen office (see above for areas spanning time zones).
@@ -171,6 +223,8 @@ share a pixel, so fewer match exactly.
   there is one, and otherwise common table layouts. Check surprising values against the linked
   statement.
 - PNS products issued up to three days after the window are searched.
+- MRMS suits rain best. It is liquid only (it does not estimate snowfall or snow depth), and each
+  block is an average that smooths over small features. Check it against any nearby reports.
 
 ## Data Sources
 
@@ -183,6 +237,13 @@ Reports are requested by your browser from the
 Map backgrounds: NWS county warning area boundaries, US Census Bureau state and county outlines,
 Natural Earth countries and lakes, and city names from [GeoNames](https://www.geonames.org/)
 (CC BY 4.0).
+
+MRMS precipitation (only when there are no reports, or when asked for) comes from NOAA's open data on
+AWS, [`noaa-mrms-pds`](https://registry.opendata.aws/noaa-mrms-pds/), whose files allow reading from
+any web page:
+`https://noaa-mrms-pds.s3.amazonaws.com/CONUS/MultiSensor_QPE_24H_Pass2_00.00/YYYYMMDD/MRMS_MultiSensor_QPE_24H_Pass2_00.00_YYYYMMDD-HH0000.grib2.gz`
+(also `ALASKA`, `HAWAII`, `CARIB` and `GUAM`, and 01H, 03H, 06H, 12H, 48H and 72H). The files are GRIB2
+with PNG packing, which `js/mrms.js` reads itself, so nothing is installed.
 
 Elevation (only when Terrain adjustment is on) comes from the public
 [Terrain Tiles](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) on AWS:
@@ -218,6 +279,7 @@ node --test        # Node 20.3 or newer; no packages to install
 | --- | --- |
 | `index.html`, `styles.css`, `js/app.js` | the dashboard |
 | `js/reports.js` | PNS and LSR parsing, time windows, combining |
+| `js/mrms.js` | MRMS: choosing and reading files, adding them up, making reports from blocks |
 | `js/archive.js` | archive requests, their queue and cache |
 | `js/areas.js` | offices, regions and storm windows |
 | `js/grid.js` | color scales and Barnes gridding |
@@ -229,7 +291,7 @@ node --test        # Node 20.3 or newer; no packages to install
 | `tools/build_mapdata.py` | rebuilds the office list and office map backgrounds |
 | `tools/build_regions.py` | rebuilds `data/regions.json` and `data/us.json` |
 | `tools/build_lakes.py` | rebuilds `data/lakes.json`, the lakes on the Canadian border |
-| `tests/` | tests and small sample statements |
+| `tests/` | tests, small sample statements and a real MRMS file (Guam, `mrms_guam_01h.grib2.gz`) |
 | `.github/workflows/deploy.yml` | tests, builds and deploys the site |
 
 ### Rebuilding the Map Backgrounds

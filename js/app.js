@@ -3,9 +3,10 @@ import { NOT_CONTIGUOUS, areaWindow, countyLines, inArea, maxDays, mergeBase, ne
 import { RAMPS, shade } from "./grid.js";
 import { crossValidate } from "./analysis.js";
 import { drawMap, mapBox, probe, stationsFor } from "./map.js";
+import { SOURCE as MRMS_NAME, accumulate, blockKm, domainOf, locator, period as mrmsPeriod, toReports } from "./mrms.js";
 import { loadTerrain } from "./terrain.js";
 import { zoomControls, zoomOf } from "./viewport.js";
-import { ELEMENTS, GROUPS, TRACE, combine, partialReports, select, showAmount, sourceGroup, toCsv, zonedToUtc, titleCase } from "./reports.js";
+import { ELEMENTS, GROUPS, TRACE, combine, partialReports, select, shownTime, showAmount, sourceGroup, toCsv, zonedToUtc, titleCase } from "./reports.js";
 
 const MANY_VALUES = 700;         // locations above which values start switched off
 const TABLE_ROWS = 400;
@@ -15,6 +16,7 @@ const SOURCE_TEXT = {
   both: "NWS public information statements and local storm reports",
   pns: "NWS public information statements",
   lsr: "NWS local storm reports",
+  mrms: "MRMS radar-gauge precipitation estimate",
 };
 const $ = id => document.getElementById(id);
 
@@ -36,6 +38,7 @@ let terrainLoading = null;
 let scoring = 0;                 // timer for the accuracy line
 let showAll = false;             // the whole table, however long
 let valuesHidden = false;        // true when the page, not the user, switched values off
+let dotsHidden = false;          // the same for dots, which an MRMS map starts without
 
 function node(tag, text, className) {
   const e = document.createElement(tag);
@@ -148,6 +151,29 @@ async function loadBase(area) {
   return { ...mergeBase(area, us, offices), lakes: await lakes };
 }
 
+/**
+ * MRMS precipitation for the storm dates as reports. The total runs from the storm's start to
+ * the end of its last day: "through noon the next day" is for observers' morning reports, and
+ * radar and gauges say when the rain fell.
+ */
+async function loadMrms(area, query, base, signal, progress) {
+  const days = areaWindow(area, query.start, query.end, false);
+  const span = mrmsPeriod(days.from, days.to);
+  if (span.error) throw new Error(span.error);
+  const km = blockKm(area.bounds);
+  const [west, south, east, north] = area.bounds, margin = area.states ? 0 : 0.3;
+  const total = await accumulate({
+    domain: domainOf(area), box: [west - margin, south - margin, east + margin, north + margin],
+    km, from: span.from, to: span.to, signal, progress,
+  });
+  let where;
+  if (area.states) {
+    const us = await loadFile("data/us.json");
+    where = locator({ states: Object.fromEntries([...area.states].filter(code => us.states[code]).map(code => [code, us.states[code]])) });
+  } else where = locator({ outline: base.area });
+  return { reports: toReports(total, where, area.id), late: span.late, km, total };
+}
+
 async function search() {
   const query = readForm();
   const area = chosenArea();
@@ -160,6 +186,7 @@ async function search() {
   data = null;
 
   const what = area.kind === "region" ? area.name : area.offices.map(o => o.id).join(", ");
+  const onlyMrms = query.source === "mrms";
   const waiting = {};
   const progress = name => (done, total) => {
     waiting[name] = `${name} ${done} of ${total}`;
@@ -168,7 +195,8 @@ async function search() {
         + (total > 1 ? ` (${Object.values(waiting).join(", ")})` : "")]]);
     }
   };
-  say([[`Fetching ${what.length > 60 ? `${area.offices.length} offices` : what} reports from the archive…`]]);
+  const looking = what.length > 60 ? `${area.offices.length} offices` : what;
+  say([[onlyMrms ? `Getting the MRMS precipitation estimate for ${looking}…` : `Fetching ${looking} reports from the archive…`]]);
 
   const params = new URLSearchParams({
     ...(area.kind === "region" ? { region: area.id } : { office: area.offices.map(o => o.id).join(",") }),
@@ -181,9 +209,9 @@ async function search() {
     const keep = r => inArea(area, r);
     const [base, pns, lsr] = await Promise.all([
       loadBase(area),
-      query.source === "lsr" ? null
+      query.source === "lsr" || onlyMrms ? null
         : fetchPns(area.offices, window_, controller.signal, progress("PNS"), keep).catch(error => ({ error })),
-      query.source === "pns" ? null
+      query.source === "pns" || onlyMrms ? null
         : fetchLsr(area.offices, window_, controller.signal, progress("LSR")).catch(error => ({ error })),
     ]);
     if (controller !== running) return;
@@ -207,9 +235,33 @@ async function search() {
         + (query.source === "pns" ? " Try LSR reports." : "")]);
     }
 
+    // With no reports at all for the storm, show the MRMS analysis instead. A failed request
+    // proves nothing about whether reports exist, so that is not a reason to.
+    const reported = reports.some(r => r.time >= window_.from && r.time < window_.to && Object.hasOwn(ELEMENTS, r.element));
+    let mrms = null;
+    if (onlyMrms || (!reported && !notes.some(([, kind]) => kind === "error"))) {
+      const mrmsProgress = (done, total) => {
+        if (controller === running) say([[`${onlyMrms ? "" : "No reports with coordinates were found. "}Getting MRMS precipitation files (${done} of ${total})…`]]);
+      };
+      try {
+        mrms = await loadMrms(area, query, base, controller.signal, mrmsProgress);
+        if (controller !== running) return;
+        reports.push(...mrms.reports);
+        const { total } = mrms;
+        if (total.missing.length) {
+          notes.push([`MRMS has no file for ${total.missing.length} of the ${total.hours} hours, so the totals are low.`, "error"]);
+        }
+        if (mrms.late) notes.push([`MRMS Pass 2 follows each hour by about an hour, so the total stops at ${when(total.to, window_.tz, true)}.`]);
+        if (!mrms.reports.length) notes.push(["MRMS has no precipitation analysis inside this area for these dates."]);
+      } catch (error) {
+        if (controller !== running) return;
+        notes.push([`Could not get the MRMS precipitation estimate: ${error.message}`, "error"]);
+      }
+    }
+
     const office = { id: area.id, name: area.name, tz: window_.tz, bounds: area.bounds, wrap: area.wrap };
     data = { query, area, office, base, window: window_, reports, products: pns && !pns.error ? pns.products : null,
-             combined: new Map(), scores: new Map() };
+             mrms: mrms?.reports.length ? mrms : null, combined: new Map(), scores: new Map() };
     excluded.clear();
     zoom = null;
     showAll = false;
@@ -223,10 +275,21 @@ async function search() {
     const crowded = element && locations(element).length > MANY_VALUES;
     if (crowded && $("values").checked) { $("values").checked = false; valuesHidden = true; }
     else if (!crowded && valuesHidden) { $("values").checked = true; valuesHidden = false; }
+    // thousands of analysis blocks drawn as dots would only hide the shading they make
+    if (data.mrms && $("dots").checked) { $("dots").checked = false; dotsHidden = true; }
+    else if (!data.mrms && dotsHidden) { $("dots").checked = true; dotsHidden = false; }
 
     const label = area.kind === "region" ? area.name : `NWS ${area.name}${area.kind === "office" ? ` (${area.id})` : ""}`;
-    notes.unshift([`${label}: reports observed ${when(window_.from, office.tz)} to ${when(window_.to, office.tz, true)}.`
-      + (new Set(area.offices.map(o => o.tz)).size > 1 ? " All times are shown in the easternmost time zone." : "")]);
+    const zones = new Set(area.offices.map(o => o.tz)).size > 1 ? " All times are shown in the easternmost time zone." : "";
+    if (data.mrms) {
+      const { total, km } = data.mrms;
+      notes.unshift([`${label}: ${MRMS_NAME}, precipitation from ${when(total.from, office.tz)} to ${when(total.to, office.tz, true)}.${zones}`]);
+      notes.splice(1, 0, [(onlyMrms ? "" : `No snowfall, precipitation or snow depth reports with coordinates were found in the ${SOURCE_TEXT[query.source]}, so the map shows MRMS instead. `)
+        + `MRMS is radar corrected with rain gauges. It is given in inches of liquid (snow counts as its melted water, and is the least certain), `
+        + `averaged in blocks about ${km} km wide, and treated here as reports.`]);
+    } else {
+      notes.unshift([`${label}: reports observed ${when(window_.from, office.tz)} to ${when(window_.to, office.tz, true)}.${zones}`]);
+    }
     if (!element && !pns?.error && !lsr?.error) {
       notes.push(["No snowfall, precipitation or snow depth reports with coordinates were found. Check the dates and area, or try the other report type."]);
     }
@@ -259,7 +322,8 @@ function render() {
   }));
 
   const ofElement = inWindow.filter(r => r.element === element);
-  $("groups").replaceChildren(...GROUPS.map(group => {
+  // the MRMS box appears with an MRMS map, and the observers' boxes only without one
+  $("groups").replaceChildren(...GROUPS.filter(group => (group === "MRMS") === Boolean(data.mrms)).map(group => {
     const label = node("label"), box = node("input");
     const n = ofElement.filter(r => sourceGroup(r.source) === group).length;
     box.type = "checkbox";
@@ -312,14 +376,15 @@ function cutoff() {
  * that is filled in, otherwise snowfall totals that later reports nearby show to be partial.
  */
 function markEarly() {
-  const on = $("complete").checked, at = cutoff();
+  const on = $("complete").checked && !data.mrms, at = cutoff();
   const partial = on && at === null && element === "snow"
     ? partialReports(rows.filter(r => !leftOut().has(r.key))) : null;
   rows = rows.map(r => ({ ...r, early: on && (at !== null ? r.last < at : Boolean(partial?.has(r.key))) }));
   const dropped = rows.filter(r => r.early).length;
   const count = `${dropped} location${dropped === 1 ? " is" : "s are"}`;
   $("cutoff").disabled = !on;
-  $("cutoffnote").textContent = !on ? ""
+  $("cutoffnote").textContent = data.mrms ? "Screening is for observers' reports and does not apply to the MRMS estimate."
+    : !on ? ""
     : at !== null ? `${dropped} earlier location${dropped === 1 ? " is" : "s are"} shown as diamonds and not used. Clear the time to screen automatically.`
     : element !== "snow" ? "Automatic screening is for snowfall only. Fill in “Snow ended” to leave out earlier reports."
     : dropped ? `${count} set aside as likely partial (later reports nearby are much higher), shown as diamonds.`
@@ -361,18 +426,19 @@ function renderMap() {
   const dates = query.start === query.end ? day(query.start) : `${day(query.start)} to ${day(query.end)}`;
   const ground = terrainFor();
   const screened = $("complete").checked;
-  const after = screened && cutoff() !== null ? `, Reports After ${when(cutoff(), office.tz)}`
+  const after = data.mrms ? ", Liquid Equivalent"
+    : screened && cutoff() !== null ? `, Reports After ${when(cutoff(), office.tz)}`
     : screened && rows.some(r => r.early) ? ", Partial Reports Screened Out"
     : query.morning ? ", Through Noon the Next Day" : "";
   const method = $("method").value;
   view = drawMap($("map"), {
     office, base, points: rows, excluded: leftOut(), ramp,
-    title: `${data.area.title}: ${titleCase(label)} Reports (Inches)`,
+    title: `${data.area.title}: ${data.mrms ? "MRMS Precipitation Estimate" : `${titleCase(label)} Reports`} (Inches)`,
     period: `Storm of ${dates}${after}`,
-    sourceLine: `Reports: ${SOURCE_TEXT[query.source]} via IEM`,
+    sourceLine: data.mrms ? `${MRMS_NAME} via NOAA on AWS` : `Reports: ${SOURCE_TEXT[query.source]} via IEM`,
     extent: $("extent").value, smooth: $("smooth").value,
     shading: $("shading").checked, keep: $("keep").checked, dots: $("dots").checked, values: $("values").checked, clip: $("clip").checked,
-    method, terrain: ground, fine: $("fine").checked, zoom,
+    method, terrain: ground, fine: $("fine").checked, zoom, noData: data.mrms ? "No MRMS Analysis Nearby" : undefined,
     note: method === "kriging" ? "Kriging" : `Barnes, ${$("smooth").value}`,
   });
   zoom = zoomOf(view.f, view.window);
@@ -448,7 +514,7 @@ function renderAccuracy() {
   const score = remember(data.scores, key, () => crossValidate(stations, targets, settings));
   line.textContent = score
     ? `Average miss with these settings: ${score.mae.toFixed(element === "precip" ? 2 : 1)} in `
-      + `(${score.n} reports ${at === null ? "from the later half of the storm" : `from after ${when(at, data.office.tz)}`}, `
+      + `(${score.n} ${data.mrms ? "MRMS blocks" : `reports ${at === null ? "from the later half of the storm" : `from after ${when(at, data.office.tz)}`}`}, `
       + `each predicted from the others${$("keep").checked ? ", before reported amounts are restored" : ""}).`
     : "Too few reports to score these settings.";
 }
@@ -477,7 +543,7 @@ function renderStats() {
 
 function renderProducts() {
   const list = $("products");
-  if (!data.products) return list.replaceChildren(node("li", "PNS statements were not requested."));
+  if (!data.products) return list.replaceChildren(node("li", data.query.source === "mrms" ? "No statements are used with the MRMS estimate alone." : "PNS statements were not requested."));
   if (!data.products.length) return list.replaceChildren(node("li", "No public information statements were found."));
   // statements with mappable reports first
   const ordered = [...data.products].sort((a, b) => (b.mapped > 0) - (a.mapped > 0) || (b.issued || 0) - (a.issued || 0));
@@ -538,7 +604,7 @@ function renderTable() {
       from.append(link);
     } else from.textContent = r.kind;
     tr.append(value, node("td", r.name), node("td", r.county), node("td", r.state),
-              node("td", when(r.time, data.office.tz)), node("td", r.source || "—"), from);
+              node("td", when(shownTime(r), data.office.tz)), node("td", r.source || "—"), from);
     if (r.remark) tr.title = r.remark;
     return tr;
   });
@@ -554,14 +620,19 @@ function renderTable() {
 // ------------------------------------------------------------ map pointer
 
 /** Other reports in the pixel under the pointer, so that none goes unmentioned. */
+const named = p => (p.kind === "MRMS" ? `MRMS ${amountText(p.value)}` : `${p.name} ${amountText(p.value)}`);
 const samePixel = others => (others.length
-  ? ` · in this pixel: ${others.slice(0, 5).map(p => `${p.name} ${amountText(p.value)}`).join(", ")}`
+  ? ` · in this pixel: ${others.slice(0, 5).map(named).join(", ")}`
     + (others.length > 5 ? ` and ${others.length - 5} more` : "")
   : "");
 
 function describe(at) {
   if (at.best) {
     const p = at.best.p;
+    if (p.kind === "MRMS") {
+      return `MRMS near ${p.name}: ${amountText(p.value)} · average of a block about ${data.mrms.km} km wide · ${p.period} total`
+        + (at.best.out ? " · left out" : "") + samePixel(at.here.filter(o => o.key !== p.key));
+    }
     return `${p.name}: ${amountText(p.value)} · ${when(p.time, data.office.tz)} · ${p.source || p.kind}`
       + (p.period ? ` · ${p.period} total` : "") + (at.best.out ? " · left out" : "")
       + (p.early ? " · set aside as partial, not used" : "") + samePixel(at.here.filter(o => o.key !== p.key));
@@ -569,7 +640,7 @@ function describe(at) {
   if (at.estimate !== null && $("shading").checked) {
     const places = view.ramp === "qpf" ? 2 : 1;
     if (view.kept && at.here.length) {
-      return `Reported here: ${at.here.map(p => `${p.name} ${amountText(p.value)}`).slice(0, 5).join(", ")}`
+      return `${data.mrms ? "MRMS" : "Reported"} here: ${at.here.map(p => (data.mrms ? amountText(p.value) : `${p.name} ${amountText(p.value)}`)).slice(0, 5).join(", ")}`
         + (at.here.length > 1 ? ` · pixel shows the middle value, ${at.estimate.toFixed(places)} in` : "");
     }
     return `Estimate here: ${at.estimate.toFixed(places)} in`
@@ -623,7 +694,7 @@ function save(blob, name) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
-const fileStem = () => `${data.office.id}_${element}_${data.query.start}_${data.query.end}`;
+const fileStem = () => `${data.office.id}_${data.mrms ? "mrms_" : ""}${element}_${data.query.start}_${data.query.end}`;
 
 // ------------------------------------------------------------ start
 
@@ -681,7 +752,7 @@ async function start() {
     $(id).onchange = render;
   }
   $("extent").onchange = () => { zoom = null; render(); };      // a different full map
-  $("dots").onchange = render;
+  $("dots").onchange = () => { dotsHidden = false; render(); };
   $("values").onchange = () => { valuesHidden = false; render(); };
   $("cutoff").onchange = render;
   $("showall").onclick = () => { showAll = true; renderTable(); };

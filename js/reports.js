@@ -8,7 +8,7 @@ export const ELEMENTS = {
 };
 
 export const TRACE = 0.001;
-export const GROUPS = ["CoCoRaHS", "COOP", "Trained spotter", "Official", "Public", "Other / not given"];
+export const GROUPS = ["CoCoRaHS", "COOP", "Trained spotter", "Official", "Public", "Other / not given", "MRMS"];
 
 // ------------------------------------------------------------------ time
 
@@ -68,6 +68,7 @@ export const showAmount = v => (v > 0 && v <= TRACE ? "T" : String(Math.round(v 
 
 export function sourceGroup(source) {
   const s = String(source || "").toUpperCase();
+  if (/^MRMS/.test(s)) return "MRMS";
   if (/COCORAHS/.test(s)) return "CoCoRaHS";
   if (/\bCO-?OP\b|COOPERATIVE/.test(s)) return "COOP";
   if (/SPOTTER/.test(s)) return "Trained spotter";
@@ -404,6 +405,9 @@ export function select(reports, { element, from, to, groups }) {
     && (!groups || groups.has(sourceGroup(r.source))));
 }
 
+/** When a report is shown as observed: an MRMS total is dated at the end of its period, a minute later than the storm window holds it. */
+export const shownTime = r => (r.kind === "MRMS" ? r.time + 60000 : r.time);
+
 export function toCsv(rows, timeZone) {
   const when = new Intl.DateTimeFormat("sv-SE", { timeZone, dateStyle: "short", timeStyle: "short" });
   const cell = v => {
@@ -415,6 +419,6 @@ export function toCsv(rows, timeZone) {
                 "report_type", "latitude", "longitude", "reports_at_location", "product_id"];
   return [head.join(",")].concat(rows.map(r => [
     r.name, r.county, r.state, r.value <= TRACE && r.value > 0 ? 0 : r.value,
-    r.value <= TRACE && r.value > 0 ? "T" : "", when.format(r.time), r.source, r.kind,
+    r.value <= TRACE && r.value > 0 ? "T" : "", when.format(shownTime(r)), r.source, r.kind,
     r.lat, r.lon, r.count, r.productId].map(cell).join(","))).join("\n") + "\n";
 }

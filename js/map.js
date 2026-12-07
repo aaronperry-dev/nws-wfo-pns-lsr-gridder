@@ -219,7 +219,8 @@ export function layoutDots(spots, spacing, blocked = () => false) {
 
 /**
  * options: {office, base, points, excluded:Set, ramp, title, period, sourceLine,
- *           extent, smooth, shading, keep, dots, values, clip, method, terrain, fine, note, zoom}.
+ *           extent, smooth, shading, keep, dots, values, clip, method, terrain, fine, note, zoom, noData}.
+ * `noData` names the grey of the key, "No Nearby Reports" unless given.
  * `zoom` ({k, lon, lat} or null) picks the part of the map to draw; the analysis ignores it.
  * A point with `early: true` is drawn as a diamond and takes no part in the shading.
  * Returns what hovering needs, with the fitted terrain trend and whether it was applied.
@@ -412,7 +413,7 @@ export function drawMap(canvas, options) {
   ctx.fillStyle = "#111"; ctx.fillText("Inches", 20 + items.length * step, top + 11);
   const keys = [];
   if (shaded) {
-    keys.push(["No Nearby Reports", x => {
+    keys.push([options.noData || "No Nearby Reports", x => {
       ctx.fillStyle = NO_DATA; ctx.fillRect(x, top + 1, 14, 11);
       ctx.strokeStyle = "#0006"; ctx.lineWidth = 1; ctx.strokeRect(x, top + 1, 14, 11);
     }]);

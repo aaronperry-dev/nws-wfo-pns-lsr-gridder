@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>NWS PNS and LSR Report Gridder</title>
   <meta name="description" content="Pick NWS forecast offices or a region and storm dates, then map and grid its public information statement and local storm report totals.">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://mesonet.agron.iastate.edu https://elevation-tiles-prod.s3.amazonaws.com; img-src 'self' data: blob:; base-uri 'none'; form-action 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://mesonet.agron.iastate.edu https://elevation-tiles-prod.s3.amazonaws.com https://noaa-mrms-pds.s3.amazonaws.com; img-src 'self' data: blob:; base-uri 'none'; form-action 'self'">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%2308519c'/%3E%3Ccircle cx='8' cy='8' r='3.5' fill='%23ffff96'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -31,6 +31,7 @@
           <option value="both">PNS and LSR combined</option>
           <option value="pns">PNS only</option>
           <option value="lsr">LSR only</option>
+          <option value="mrms">MRMS radar-gauge estimate only</option>
         </select>
       </label>
       <label class="check">
@@ -134,6 +135,8 @@
       (<a href="https://aaronperry-dev.github.io">aaronperry-dev.github.io</a>).
       Reports from NWS products archived by the
       <a href="https://mesonet.agron.iastate.edu/wx/afos/list.phtml">Iowa Environmental Mesonet</a>.
+      Where a storm has no reports, precipitation comes from NOAA's MRMS Multi-Sensor QPE Pass 2, from the
+      <a href="https://registry.opendata.aws/noaa-mrms-pds/">NOAA MRMS open data on AWS</a>.
       Boundaries: NWS, US Census Bureau and Natural Earth. City names: GeoNames (CC BY 4.0).
       Elevation: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain Tiles</a>
       (U.S. 3DEP, SRTM and GMTED2010 courtesy of the U.S. Geological Survey; Canada data under the

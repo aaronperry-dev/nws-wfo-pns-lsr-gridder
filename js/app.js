@@ -1,4 +1,5 @@
-import { fetchLsr, fetchPns, productUrl } from "./archive.js";
+import { fetchLsr, fetchPeaks, fetchPns, productUrl } from "./archive.js";
+import { toReports as airportReports } from "./airports.js";
 import { NOT_CONTIGUOUS, areaWindow, countyLines, inArea, maxDays, mergeBase, needsOfficeFiles, officesArea, regionArea } from "./areas.js";
 import { RAMPS, shade } from "./grid.js";
 import { crossValidate } from "./analysis.js";
@@ -7,7 +8,7 @@ import { HOUR, LATENCY, SOURCE as MRMS_NAME, accumulate, blockKm, domainOf, loca
 import { SOURCE as NSA_NAME, cellsIn, endTimes, sampler as nsaSampler, stampOf, timeOf, total as nsaTotal } from "./nsa.js";
 import { loadTerrain } from "./terrain.js";
 import { placeByName } from "./places.js";
-import { findTowns, insideTest, nameSpot, nearestReports, townsIn } from "./towns.js";
+import { findTowns, insideTest, nameSpot, nearestReports, statesFor, townsIn } from "./towns.js";
 import { zoomControls, zoomOf } from "./viewport.js";
 import { ELEMENTS, GROUPS, TRACE, UNITS, combine, earlyReadings, fallenTotals, hasTotals, isoTime, reportsUsed, openingElement, partialReports, select, shownTime, showAmount, sourceGroup, toCsv, zonedToUtc, titleCase } from "./reports.js";
 
@@ -120,6 +121,7 @@ function renderSource(wanted) {
   const nsa = $("source").value === "nsa";
   for (const e of document.querySelectorAll(".nsaonly")) e.hidden = !nsa;
   for (const id of ["start", "end", "morning"]) $(id).closest("label").hidden = nsa;
+  $("airports").closest("label").hidden = nsa || $("source").value === "mrms";
   $("go").textContent = nsa ? "Get analysis" : "Get reports";
   $("start").required = !nsa;
   return nsa ? fillEnds(wanted) : Promise.resolve();
@@ -165,7 +167,7 @@ function addNeighbors() {
 function readForm() {
   const start = $("start").value;
   const end = $("end").value || start;
-  return { start, end, source: $("source").value, morning: $("morning").checked };
+  return { start, end, source: $("source").value, morning: $("morning").checked, airports: $("airports").checked };
 }
 
 function problem(query, area) {
@@ -240,6 +242,18 @@ async function placeStatements({ named, products }, area, known) {
     }
   }
   return all;
+}
+
+// each state adds a list of hourly observations, so very wide areas go without
+const AIRPORT_STATES = 15;
+
+/** Each airport station's highest gust in the window, for the stations on this map. */
+async function loadAirports(area, window_, signal) {
+  const states = area.states ? [...area.states].sort() : statesFor(await loadFile("data/towns/index.json"), area.bounds);
+  if (states.length > AIRPORT_STATES) return { reports: [], large: true };
+  const [names, peaks] = await Promise.all([loadFile("data/airports.json"), fetchPeaks(states, window_, signal)]);
+  const ids = new Set(area.offices.map(o => o.id));
+  return { reports: airportReports(peaks, names).filter(r => (area.states ? inArea(area, r) : ids.has(r.office))) };
 }
 
 /** Which places belong to a search: inside its states, or its offices' outlines. */
@@ -328,18 +342,21 @@ async function search() {
   const params = new URLSearchParams({
     ...(area.kind === "region" ? { region: area.id } : { office: area.offices.map(o => o.id).join(",") }),
     start: query.start, end: query.end, source: query.source, morning: query.morning ? "1" : "0",
+    ...(query.airports ? {} : { asos: "0" }),
   });
   history.replaceState(null, "", `?${params}`);
 
   try {
     const window_ = areaWindow(area, query.start, query.end, query.morning);
     const keep = r => inArea(area, r);
-    const [base, pns, lsr] = await Promise.all([
+    const [base, pns, lsr, airports] = await Promise.all([
       loadBase(area),
       query.source === "lsr" || onlyMrms ? null
         : fetchPns(area.offices, window_, controller.signal, progress("PNS"), keep).catch(error => ({ error })),
       query.source === "pns" || onlyMrms ? null
         : fetchLsr(area.offices, window_, controller.signal, progress("LSR")).catch(error => ({ error })),
+      !query.airports || onlyMrms ? null
+        : loadAirports(area, window_, controller.signal).catch(error => ({ error })),
     ]);
     if (controller !== running) return;
 
@@ -379,11 +396,17 @@ async function search() {
         + (query.source === "pns" ? " Try LSR reports." : "")]);
     }
 
+    // airport gusts are extra: they do not count as reports of the storm
+    const observed = reports.length;
+    if (airports?.error) notes.push([`Airport gusts could not be fetched: ${airports.error.message}.`, "error"]);
+    else if (airports?.large) notes.push(["Airport gusts are not added to areas this large. Choose a region or a few offices to include them."]);
+    else if (airports) for (const r of airports.reports) reports.push(r);
+
     // With no snow, rain or snow depth reports for the storm, show the MRMS analysis instead. A failed
     // request proves nothing about whether reports exist, so that is not a reason to. MRMS has no
     // wind product, so wind reports neither need it nor count against it.
     const reported = hasTotals(reports, window_.from, window_.to);
-    const anyReports = reports.some(r => r.time >= window_.from && r.time < window_.to);
+    const anyReports = reports.slice(0, observed).some(r => r.time >= window_.from && r.time < window_.to);
     let mrms = null;
     if (onlyMrms || (!reported && !notes.some(([, kind]) => kind === "error"))) {
       const mrmsProgress = (done, total) => {
@@ -1051,7 +1074,7 @@ function renderMap() {
   $("tip").hidden = true;
   $("map").hidden = !element;
   $("zoombar").hidden = !element;
-  if (!element) { view = null; controls.drawn(); $("finenote").hidden = true; return; }
+  if (!element) { view = null; controls.drawn(); $("finenote").hidden = $("summitnote").hidden = true; return; }
   const { office, base, query } = data;
   const { ramp } = ELEMENTS[element];
   const background = backgroundFor();
@@ -1074,6 +1097,17 @@ function renderMap() {
   controls.drawn();
   renderFine();
   renderTrend(ground);
+  renderSummit(ground);
+}
+
+/** Says how mountaintop gusts were treated, as they are not spread like the others. */
+function renderSummit(ground) {
+  const line = $("summitnote"), tops = used().filter(r => r.summit);
+  line.hidden = !tops.length;
+  if (line.hidden) return;
+  line.textContent = `Mountaintop: ${tops.map(r => `${r.name} ${amountText(r.value)}`).join(", ")}. `
+    + (ground ? "Its gust raises only the high ground within 15 km, and is left out of the terrain fit and the lower country."
+      : "Its gust is not spread over the country around. Turn on Terrain adjustment to carry it onto the high ridges nearby.");
 }
 
 /** Says what Fine detail did: on a wide map it is too fine to see until zoomed in. */
@@ -1135,7 +1169,8 @@ function renderAccuracy() {
   const times = rows.map(r => r.last).sort((a, b) => a - b);
   const total = ELEMENTS[element].total;
   const since = at ?? (total ? times[times.length >> 1] : -Infinity);
-  const train = background ? used().filter(r => !Number.isNaN(background.at(r.lat, r.lon))) : used();
+  // a mountaintop is not predicted from the valleys, nor they from it
+  const train = (background ? used().filter(r => !Number.isNaN(background.at(r.lat, r.lon))) : used()).filter(r => !r.summit);
   const stations = stationsFor(data.office, rows, $("extent").value, train, ground, background);
   const late = train.flatMap((r, i) => (r.last >= since ? [i] : []));
   // an even sample is enough to score very large searches
@@ -1169,7 +1204,7 @@ function renderStats() {
   };
   const kinds = new Set(mapped.map(r => r.kind));
   $("stats").replaceChildren(
-    stat("Locations", String(mapped.length), [...kinds].sort().join(" and ")),
+    stat("Locations", String(mapped.length), [...kinds].sort().join(kinds.size > 2 ? ", " : " and ")),
     stat("Highest", top ? amountText(top.value) : "—", top ? [top.name, top.state].filter(Boolean).join(", ") : ""),
     stat("Median", median === null ? "—" : amountText(median)),
     stat("Statements", data.products ? String(data.products.length) : "—",
@@ -1372,6 +1407,7 @@ function applyUrl() {
   for (const id of ["start", "end"]) if (/^\d{4}-\d\d-\d\d$/.test(q.get(id) || "")) $(id).value = q.get(id);
   if (Object.hasOwn(SOURCE_TEXT, q.get("source") || "")) $("source").value = q.get("source");
   if (q.has("morning")) $("morning").checked = q.get("morning") !== "0";
+  if (q.get("asos") === "0") $("airports").checked = false;
   if ([...$("nsahours").options].some(o => o.value === q.get("hours"))) $("nsahours").value = q.get("hours");
   const stamp = /^\d{10}$/.test(q.get("at") || "") ? q.get("at") : undefined;
   const filled = renderSource(stamp);

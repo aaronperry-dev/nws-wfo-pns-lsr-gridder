@@ -185,6 +185,16 @@ CSV and PNG). Both use the colors and whole-mph steps of the NWS Portland/Gray w
     so is a wind chill table.
   - LSR `TSTM WND GST`, `NON-TSTM WND GST` and `MARINE TSTM WIND` are gusts and `HIGH SUST WINDS`
     is wind speed.
+  - Airport (ASOS/AWOS) observations, while **Add airport (ASOS/AWOS) gusts** is ticked: each
+    station's highest gust in the window, counting the METAR peak wind remark, which is often higher
+    than any hourly observation. Gusts only, not sustained wind. Statements and storm reports list
+    only some stations. A listing marked ASOS or AWOS within 5 km is taken to be the same station.
+    Areas of more than 15 states go without, and these gusts do not decide which element opens.
+- **Mountaintops.** Mount Washington (and Mount Wilson, CA) are shown at their own spot but are not
+  spread over the country around, used in the terrain fit or scored in Average miss. With Terrain
+  adjustment on, ground within 600 m of the summit's height rises towards its gust, fully within
+  8 km and not beyond 15 km. That ramp is a rule of thumb, not a measurement. The list is `SUMMITS`
+  in `js/reports.js`.
 - **What is left out.** Wind damage, tornado and hurricane reports (they give no speed), wind chill,
   a trace or zero, and any speed in a unit that is not mph or knots. Knots are converted to whole mph.
   CoCoRaHS does not observe wind, so the CoCoRaHS box is empty for wind.
@@ -199,9 +209,7 @@ CSV and PNG). Both use the colors and whole-mph steps of the NWS Portland/Gray w
   shading between them is an estimate and the quiet places are not necessarily calm. Gusts at
   exposed summits and the coast are point values and can spread a long way into places with no station: check
   **Average miss**, and try Terrain adjustment, which for wind is mph per 100 m and is applied
-  only where it can be told apart from zero. Under kriging, for the Dec 23-24 2022 storm it lowered GYX's average
-  miss from 8.0 to 6.3 mph (+6.3 mph per 100 m, driven by Mount Washington's 151 mph) and was
-  correctly left off for BOX, where the fit was not distinguishable from zero.
+  only where it can be told apart from zero.
 
 ## How the Map Avoids Clutter
 
@@ -254,7 +262,8 @@ partial are drawn as diamonds.
 
 ## Speed and the Archive's Limits
 
-- A search is usually two requests: one for all statements and one for all storm reports.
+- A search is usually three requests: one for all statements, one for all storm reports and one for
+  airport observations in all the states shown (about 0.5 MB for the Northeast over a day and a half).
   Storm reports for more than 30 offices are asked for in parts, and any answer that comes back
   full (9,999 statements or 10,000 storm reports) is asked for again in halves.
 - Requests to one service start at least a second apart, with no more than two in flight. A
@@ -386,6 +395,7 @@ Reports are requested by your browser from the
 
 - LSR: `https://mesonet.agron.iastate.edu/geojson/lsr.geojson?sts=YYYYMMDDHHMM&ets=YYYYMMDDHHMM&wfos=GYX,BOX`
 - PNS: `https://mesonet.agron.iastate.edu/cgi-bin/afos/retrieve.py?pil=PNSGYX,PNSBOX&sdate=...&edate=...&limit=9999&fmt=text`
+- Airport gusts: `https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?data=gust&data=peak_wind_gust&data=peak_wind_time&network=ME_ASOS,NH_ASOS&sts=...&ets=...&report_type=3&report_type=4`
 
 Map backgrounds: NWS county warning area boundaries, US Census Bureau state and county outlines,
 Natural Earth countries and lakes, and city names from [GeoNames](https://www.geonames.org/)
@@ -444,6 +454,8 @@ node --test        # Node 20.3 or newer; no packages to install
 | `js/nsa.js`, `tools/nsa.mjs` | NOHRSC snowfall analysis: reading the site's copies, and making them |
 | `tools/nsa-storms.txt` | past storms to keep snowfall analyses for |
 | `js/archive.js` | archive requests, their queue and cache |
+| `js/airports.js` | peak gusts from airport observations |
+| `tools/build_airports.py` | rebuilds `data/airports.json`, the airport station names and offices |
 | `js/areas.js` | offices, regions and storm windows |
 | `js/grid.js` | color scales and Barnes gridding |
 | `js/analysis.js` | kriging, natural neighbor, terrain adjustment and the accuracy score |
@@ -452,7 +464,7 @@ node --test        # Node 20.3 or newer; no packages to install
 | `js/viewport.js` | zooming and panning |
 | `js/towns.js` | Census towns: loading, search, distances and nearest reports |
 | `js/places.js` | positions for statement rows that give only a place name |
-| `data/` | office list, regions, map backgrounds and town lists |
+| `data/` | office list, regions, map backgrounds, town lists and airport stations |
 | `tools/build_towns.py` | rebuilds `data/towns` |
 | `tools/build_mapdata.py` | rebuilds the office list and office map backgrounds |
 | `tools/build_regions.py` | rebuilds `data/regions.json` and `data/us.json` |

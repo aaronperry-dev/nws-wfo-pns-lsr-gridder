@@ -50,6 +50,10 @@
         <input type="checkbox" id="morning" checked>
         Include reports through noon the next day
       </label>
+      <label class="check">
+        <input type="checkbox" id="airports" checked>
+        Add airport (ASOS/AWOS) gusts
+      </label>
       <div id="more" class="more">
         <span class="hint">Also include:</span>
         <span id="chips" class="chips"></span>
@@ -128,6 +132,7 @@
         <label id="highestrow" class="check" hidden><input type="checkbox" id="highest"> Use each location’s highest total, not its newest</label>
         <p id="cutoffnote" class="hint"></p>
         <p id="finenote" class="hint" hidden></p>
+        <p id="summitnote" class="hint" hidden></p>
         <p id="trend" class="hint" hidden></p>
         <p id="accuracy" role="status"></p>
       </fieldset>

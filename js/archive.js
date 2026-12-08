@@ -1,5 +1,6 @@
 // Fetching from the Iowa Environmental Mesonet (IEM) archive of NWS products.
 import { parseLsr, parsePns, splitProducts } from "./reports.js";
+import { parsePeaks } from "./airports.js";
 
 const IEM = "https://mesonet.agron.iastate.edu";
 const DAY = 86400000;
@@ -28,6 +29,13 @@ export function lsrUrl(offices, from, to) {
 export function pnsUrl(offices, from, to) {
   return `${IEM}/cgi-bin/afos/retrieve.py?pil=${codes(offices, "id").map(c => `PNS${c}`).join(",")}`
     + `&sdate=${stamp(from)}&edate=${stamp(to + PNS_LAG_DAYS * DAY)}&limit=${PNS_LIMIT}&fmt=text`;
+}
+
+// routine and special observations only: that leaves out the five-minute ones, a far longer list
+export function asosUrl(states, from, to) {
+  return `${IEM}/cgi-bin/request/asos.py?data=gust&data=peak_wind_gust&data=peak_wind_time`
+    + `&network=${states.map(s => `${s}_ASOS`).join(",")}&sts=${stamp(from)}&ets=${stamp(to)}`
+    + `&latlon=yes&format=onlycomma&missing=empty&tz=UTC&report_type=3&report_type=4`;
 }
 
 export const productUrl = id => `${IEM}/p.php?pid=${encodeURIComponent(id)}`;
@@ -62,7 +70,7 @@ function makeQueue() {
     },
   };
 }
-const queues = { lsr: makeQueue(), pns: makeQueue() };
+const queues = { lsr: makeQueue(), pns: makeQueue(), asos: makeQueue() };
 
 // answers already received, so repeating or revisiting a search asks the archive for nothing
 const kept = new Map();
@@ -180,4 +188,14 @@ export async function fetchPns(offices, window, signal, progress, keep = () => t
     return all.length >= PNS_LIMIT;
   });
   return { reports, named, products: [...products.values()].sort((a, b) => (b.issued || 0) - (a.issued || 0)), ...status };
+}
+
+// a peak wind remark goes out with the next hourly observation
+const REMARK_LAG = 75 * 60000;
+
+/** The highest gust at each airport station of these states: one request for all of them. */
+export async function fetchPeaks(states, window, signal) {
+  const url = asosUrl(states, window.from, window.to + REMARK_LAG);
+  const text = await get("asos", url, signal, r => r.text(), isSettled(window));
+  return parsePeaks(text, window.from, window.to);
 }

@@ -384,7 +384,7 @@ const readingKey = r => `${r.kind}|${r.time}`;
 // is that of a statement's station, as storm reports rename stations. For totals, where the newest
 // reading replaces older ones, a shared name does not join different kinds of observer: those are
 // two gauges somewhere in one town.
-const ONE = { name: 3, point: 0.15, reading: 1.5, rounding: 0.0051 };
+const ONE = { name: 3, point: 0.15, reading: 1.5, rounding: 0.0051, airport: 5 };
 
 /** What kind of observer a source is: a CoCoRaHS gauge and a spotter in one town are two. */
 function observer(source) {
@@ -408,6 +408,11 @@ function stations(reports, total) {
           const other = reports[i], apart = kilometres(other, r);
           if (apart < ONE.point) links.push([0, apart, i, j]);
           else if (apart < ONE.name && nameKey(other.name) === name) links.push([1, apart, i, j]);
+          // statements place an airport's station loosely, and name it every which way
+          const [air, listing] = r.kind === "ASOS" ? [r, other] : [other, r];
+          if (air.kind === "ASOS" && listing.kind !== "ASOS" && apart < ONE.airport && /ASOS|AWOS/i.test(listing.source)) {
+            links.push([0.5, apart, i, j]);
+          }
           if (apart < ONE.reading && other.time === r.time && Math.abs(other.value - r.value) < 0.005) {
             links.push([2, apart, i, j]);
           }
@@ -427,6 +432,7 @@ function stations(reports, total) {
   const within = (a, b) => [...a].every(o => b.has(o));
   const alike = (a, b) => !total || within(group[a].observers, group[b].observers) || within(group[b].observers, group[a].observers);
   const apart = (a, b) => ![...group[b].listed].some(id => group[a].listed.has(id));
+  const airport = k => group[k].members.some(r => r.kind === "ASOS");
   const join = (a, b) => {
     parent[b] = a;
     group[a].members.push(...group[b].members);
@@ -438,7 +444,7 @@ function stations(reports, total) {
     if (a === b) continue;
     // two names with the same reading in one statement are two neighbours, not one station
     const exactly = strength === 0 && surveyed(reports[i]) && surveyed(reports[j]);
-    if (exactly || (strength === 2 ? apart(a, b) : alike(a, b))) join(a, b);
+    if (strength === 0.5 ? !(airport(a) && airport(b)) : exactly || (strength === 2 ? apart(a, b) : alike(a, b))) join(a, b);
   }
 
   // a station known only from storm reports, whose position is a statement station's rounded off
@@ -473,6 +479,13 @@ function stations(reports, total) {
   return roots().map(k => group[k].members.sort((a, b) => a.issued - b.issued || a.value - b.value));
 }
 
+// Weather stations on isolated mountaintops. Their winds are many times those of the country
+// around them, so the map treats them apart (see analysis.js). `m` is the station's elevation.
+export const SUMMITS = [
+  { name: "Mount Washington", lat: 44.2708, lon: -71.3035, m: 1910 },
+  { name: "Mount Wilson", lat: 34.2333, lon: -118.0667, m: 1739 },
+];
+
 /**
  * One value per location for one element. Listings of one station are joined however they are
  * named (see `stations`), and a reissued report (same type and observation time) replaces the
@@ -493,7 +506,8 @@ export function combine(reports, { highest = false } = {}) {
     const pick = by => list.reduce((a, b) => (by(a, b) > 0 ? b : a));
     const latest = pick(newer), best = total && !highest ? latest : pick(larger);
     // PNS names and coordinates are more precise, unless the position was worked out from the name
-    const exact = list.find(r => r.kind === "PNS" && !r.approx) || list.find(r => !r.approx) || best;
+    const exact = list.find(r => r.kind === "PNS" && !r.approx) || list.find(r => r.kind === "ASOS")
+      || list.find(r => !r.approx) || best;
     const first = group[0];
     return { ...best, name: exact.name, lat: exact.lat, lon: exact.lon, approx: Boolean(exact.approx),
              source: best.source || exact.source,
@@ -501,6 +515,7 @@ export function combine(reports, { highest = false } = {}) {
              count: new Set(list.map(r => r.time)).size,
              newest: latest.value,
              most: Math.max(...list.map(r => r.value)),
+             summit: total ? undefined : SUMMITS.find(s => kilometres(s, exact) < 1)?.m,
              last: Math.max(...list.map(r => r.time)) };
   });
 }
@@ -577,7 +592,9 @@ export function reportsUsed(kinds, rows) {
   const have = new Set(rows.map(r => sourceGroup(r.source)));
   const names = GROUPS.filter(g => have.has(g) && OBSERVERS[g]).map(g => OBSERVERS[g]);
   const products = ["PNS", "LSR"].filter(k => kinds.has(k)).join("/");
-  return `NWS ${products} reports${names.length ? `: ${names.join(", ")}` : ""}`;
+  const from = !kinds.has("ASOS") ? `NWS ${products} reports`
+    : products ? `NWS ${products} reports and airport observations` : "airport observations";
+  return `${from}${names.length ? `: ${names.join(", ")}` : ""}`;
 }
 
 // how far below an earlier reading the newest total must be to be worth a look
@@ -611,7 +628,8 @@ export const hasTotals = (reports, from, to) => reports.some(r => r.time >= from
 export function openingElement(reports, from, to) {
   const inWindow = reports.filter(r => r.time >= from && r.time < to);
   const has = list => Object.keys(ELEMENTS).filter(e => list.some(r => r.element === e));
-  const seen = has(inWindow.filter(r => r.kind !== "MRMS")), have = seen.length ? seen : has(inWindow);
+  // airport gusts are there on any day, so they do not say what the storm was
+  const seen = has(inWindow.filter(r => r.kind !== "MRMS" && r.kind !== "ASOS")), have = seen.length ? seen : has(inWindow);
   return have.find(e => e === "snow" && inWindow.some(r => r.element === e && r.value > 0)) || have[0] || null;
 }
 

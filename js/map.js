@@ -94,6 +94,7 @@ export function stationsFor(office, points, extent, used, terrain, background) {
   const stations = used.map(p => {
     const [x, y] = f.km(p.lon, p.lat);
     const station = { x, y, v: p.value, z: terrain ? terrain.at(p.lat, p.lon) : 0, g: p.office };
+    if (p.summit) station.top = p.summit;
     if (background) station.b = background.at(p.lat, p.lon);
     return station;
   });

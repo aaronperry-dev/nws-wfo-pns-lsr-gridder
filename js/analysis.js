@@ -448,6 +448,9 @@ function naturalWithout(stations, targets, values, cell) {
 // A correction reaches this far (km) from a report, or 2.5 grid cells on coarser maps. Tested on
 // 11 snowstorms: a longer reach made predictions of unreported places slightly worse.
 const KEEP_KM = 4;
+// A mountaintop gust belongs to the heights near it: ground within `band` metres of the summit's
+// height rises towards it, fully within `full` km and not at all beyond `far` km.
+const SUMMIT = { band: 600, full: 8, far: 15 };
 
 /** The middle value, or the mean of the middle two. */
 function middle(values) {
@@ -490,6 +493,27 @@ function restore(field, stations, { nx, ny, cell }) {
   }
   for (const [k, value] of reported) field[k] = value;
   return radius;
+}
+
+/**
+ * Puts mountaintop reports (stations with `top`, their elevation in metres) on a field made
+ * without them: onto the high ground around when elevations are known, and with `keep` at the
+ * summit's own pixel. Changes `field` in place.
+ */
+function raiseSummits(field, summits, { nx, ny, cell }, elevation, keep) {
+  for (const s of summits) {
+    const ci = Math.floor(s.x / cell), cj = Math.floor(s.y / cell), reach = Math.ceil(SUMMIT.far / cell);
+    for (let j = Math.max(0, cj - reach); elevation && j <= Math.min(ny - 1, cj + reach); j++) {
+      for (let i = Math.max(0, ci - reach); i <= Math.min(nx - 1, ci + reach); i++) {
+        const k = j * nx + i, x = (i + 0.5) * cell, y = (j + 0.5) * cell;
+        if (!(field[k] < s.v)) continue;                       // also skips pixels with no value
+        const near = Math.min(1, (SUMMIT.far - distance(x - s.x, y - s.y)) / (SUMMIT.far - SUMMIT.full));
+        const high = Math.min(1, (elevation(x, y) - (s.top - SUMMIT.band)) / SUMMIT.band);
+        if (near > 0 && high > 0) field[k] += near * high * (s.v - field[k]);
+      }
+    }
+    if (keep && ci >= 0 && cj >= 0 && ci < nx && cj < ny) field[cj * nx + ci] = s.v;
+  }
 }
 
 // ------------------------------------------------------------ Barnes limit
@@ -550,7 +574,7 @@ export function buildField(stations, options) {
   // `ground` names the elevation data in use; without a name an elevation field is not kept
   if ((terrain && elevation && !ground) || (options.background && !backgroundKey)) return computeField(stations, options);
   const key = JSON.stringify([wide, tall, method, method === "barnes" ? smooth : "", Boolean(terrain && elevation),
-                              fine, Boolean(keep), ground, backgroundKey, stations.map(s => [s.x, s.y, s.v, s.z, s.g, s.b])]);
+                              fine, Boolean(keep), ground, backgroundKey, stations.map(s => [s.x, s.y, s.v, s.z, s.g, s.b, s.top])]);
   const found = fields.get(key);
   fields.delete(key);
   const field = found || computeField(stations, options);
@@ -559,8 +583,12 @@ export function buildField(stations, options) {
   return field;
 }
 
-function computeField(stations, options) {
+function computeField(all, options) {
   const { wide, tall, method, smooth, elevation } = options;
+  // mountaintops stay out of the interpolation and the terrain fit, unless there is nothing else
+  const low = options.background ? all : all.filter(s => !s.top);
+  const stations = low.length ? low : all, summits = low.length && !options.background ? all.filter(s => s.top) : [];
+  const heights = options.terrain && elevation ? elevation : null;
   const shape = size => ({ cell: size, nx: Math.ceil(wide / size), ny: Math.ceil(tall / size) });
   const base = shape(Math.max(1.5, wide / 360));
   const background = options.background ?? null;
@@ -588,7 +616,7 @@ function computeField(stations, options) {
   }
   const keep = Boolean(options.keep) && stations.length > 0;
   if (background) return onBackground(stations, grid, base, options, fits);
-  if (!lift && !keep && !options.fine) {
+  if (!lift && !keep && !options.fine && !(summits.length && heights)) {
     for (let i = 0; i < grid.length; i++) if (grid[i] < 0) grid[i] = 0;
     return { grid, sd, ...base, ...fits, kept: 0 };
   }
@@ -610,6 +638,7 @@ function computeField(stations, options) {
     }
   }
   const kept = keep ? restore(field, stations, out) : 0;
+  raiseSummits(field, summits, out, heights, Boolean(options.keep));
   return { grid: field, sd: spread, ...out, ...fits, kept };
 }
 

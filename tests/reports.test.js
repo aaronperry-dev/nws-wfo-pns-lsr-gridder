@@ -138,3 +138,11 @@ test("headlines are put in title case", () => {
 test("a row of dots is not a title", () => {
   assert.equal(R.productInfo("........\n....COOPERATIVE OBSERVATIONS....\n").headline, "COOPERATIVE OBSERVATIONS");
 });
+
+test("metadata rows without a leading colon are read", () => {
+  const { reports } = R.parsePns(fixture("pns_wind_metadata_nocolon.txt"), NY);
+  assert.equal(reports.length, 5);
+  assert.ok(reports.every(r => r.element === "gust" && r.name));
+  assert.equal(Math.max(...reports.map(r => r.value)), 58);
+  assert.ok(reports.some(r => r.value === 56 && r.name === "Worcester County"));
+});

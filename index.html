@@ -132,6 +132,15 @@
 
       <div class="layout">
         <div>
+          <div id="finder" class="finder">
+            <label for="town">Find a town</label>
+            <div class="combo">
+              <input type="search" id="town" placeholder="Fryeburg, or Fryeburg, ME" autocomplete="off" spellcheck="false"
+                     role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="matches">
+              <ul id="matches" role="listbox" hidden></ul>
+            </div>
+            <span class="hint">or click or tap any spot on the map</span>
+          </div>
           <div id="zoombar" class="zoombar" role="group" aria-label="Map zoom">
             <button type="button" id="zoomin" aria-label="Zoom in" title="Zoom in">+</button>
             <button type="button" id="zoomout" aria-label="Zoom out" title="Zoom out">−</button>
@@ -146,11 +155,19 @@
             shading, and click it again to put it back. Shading is interpolated between reports.</p>
         </div>
         <aside>
+          <section id="point" class="point" hidden aria-live="polite"></section>
           <dl id="stats" class="stats"></dl>
           <h2>Statements Checked</h2>
           <ul id="products" class="products"></ul>
         </aside>
       </div>
+
+      <details id="townbox">
+        <summary>Town amounts</summary>
+        <p class="note" id="townnote">Loading towns…</p>
+        <div class="scroll"><table id="towntable"></table></div>
+        <button type="button" id="towncsv" disabled>Download all towns (CSV)</button>
+      </details>
 
       <div class="reports">
         <h2>Reports on the Map</h2>
@@ -168,7 +185,7 @@
       Precipitation estimates are NOAA's MRMS Multi-Sensor QPE Pass 2, from the
       <a href="https://registry.opendata.aws/noaa-mrms-pds/">NOAA MRMS open data on AWS</a>.
       Snowfall analyses are the <a href="https://www.nohrsc.noaa.gov/snowfall_v2/">NOHRSC National Snowfall Analysis</a>.
-      Boundaries: NWS, US Census Bureau and Natural Earth. City names: GeoNames (CC BY 4.0).
+      Boundaries: NWS, US Census Bureau and Natural Earth. City names: GeoNames (CC BY 4.0). Town names and positions: US Census Bureau and GeoNames.
       Elevation: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain Tiles</a>
       (U.S. 3DEP, SRTM and GMTED2010 courtesy of the U.S. Geological Survey; Canada data under the
       Open Government Licence – Canada; ETOPO1 from NOAA; other sources at the link).</p>

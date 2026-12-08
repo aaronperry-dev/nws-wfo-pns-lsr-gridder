@@ -236,12 +236,94 @@ export function layoutDots(spots, spacing, blocked = () => false) {
   return spots;
 }
 
+/** How many Census towns a view this many kilometres across has room to name. */
+export const townRoom = wide => (wide > 450 ? 0 : wide > 250 ? 25 : wide > 120 ? 45 : 70);
+
+/** Names towns, largest first, wherever the map is still free. Returns how many were named. */
+function townLabels(ctx, g, f, towns, taken, cities) {
+  const room = townRoom(g.wide), apart = makeSpace();
+  let named = 0;
+  ctx.font = "11px system-ui,sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  for (const town of towns) {
+    if (named >= room) break;
+    const [x, y] = g.px(town.lon, town.lat);
+    if (x < 4 || x > W - 4 || y < HEAD + 4 || y > HEAD + f.height - 4) continue;
+    // already named as a city, from a point a little way off
+    if (cities.some(([name, cx, cy]) => name === town.name && Math.hypot(cx - x, cy - y) < 12 * g.scale)) continue;
+    const dot = [x - 2.5, y - 2.5, x + 2.5, y + 2.5];
+    if (!taken.free(dot)) continue;
+    const wide = ctx.measureText(town.name).width;
+    for (const [tx, ty] of [[x + 5, y], [x - 5 - wide, y], [x - wide / 2, y + 9], [x - wide / 2, y - 9]]) {
+      const text = [tx - 1, ty - 6, tx + wide + 1, ty + 6];
+      if (text[0] < 2 || text[2] > W - 2 || text[1] < HEAD + 2 || text[3] > HEAD + f.height - 2) continue;
+      if (!taken.free(text) || !apart.free([text[0] - 8, text[1] - 5, text[2] + 8, text[3] + 5])) continue;
+      apart.add(text); taken.add(text); taken.add(dot);
+      ctx.fillStyle = "#fff"; ctx.fillRect(x - 2.5, y - 2.5, 5, 5);
+      ctx.fillStyle = "#444"; ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
+      halo(ctx, town.name, tx, ty, "#333", 2.5);
+      named++;
+      break;
+    }
+  }
+  return named;
+}
+
+/** The ring and tag of a chosen spot, or null when it is out of view. */
+function tagFor(ctx, g, f, mark, estimate) {
+  const [x, y] = g.px(mark.lon, mark.lat);
+  if (x < 0 || x > W || y < HEAD || y > HEAD + f.height) return null;
+  const text = mark.label(estimate ?? null);
+  ctx.save();
+  ctx.font = "bold 12px system-ui,sans-serif";
+  const wide = ctx.measureText(text).width + 14;
+  ctx.restore();
+  const left = Math.min(W - wide - 3, Math.max(3, x - wide / 2));
+  const top = y - 34 > HEAD + 2 ? y - 34 : y + 13;
+  return {
+    box: [left, top, left + wide, top + 21],
+    ring: [x - 10, y - 10, x + 10, y + 10],
+    draw() {
+      for (const [color, width] of [["#fff", 5], ["#111", 2]]) {
+        ctx.strokeStyle = color; ctx.lineWidth = width;
+        ctx.beginPath(); ctx.arc(x, y, 8, 0, 7); ctx.stroke();
+      }
+      ctx.fillStyle = "#111"; ctx.fillRect(left, top, wide, 21);
+      ctx.strokeStyle = "#fff"; ctx.lineWidth = 1; ctx.strokeRect(left, top, wide, 21);
+      ctx.font = "bold 12px system-ui,sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+      ctx.fillStyle = "#fff"; ctx.fillText(text, left + 7, top + 11);
+    },
+  };
+}
+
+/** The shading's value at a place: {estimate, spread, at}, null where there is none. */
+export function valueIn({ f, grid, sd, nx, ny, cell }, { lat, lon }) {
+  const none = { estimate: null, spread: null, at: null };
+  if (!grid) return none;
+  const [x, y] = f.km(lon, lat);
+  const i = Math.floor(x / cell), j = Math.floor(y / cell);
+  if (i < 0 || i >= nx || j < 0 || j >= ny || Number.isNaN(grid[j * nx + i])) return none;
+  return { estimate: grid[j * nx + i], spread: sd ? sd[j * nx + i] : null, at: j * nx + i };
+}
+
+/** Where on the earth a pointer is, or null off the map itself (its title or key). */
+export function spotAt(canvas, view, event) {
+  const box = canvas.getBoundingClientRect();
+  const x = ((event.clientX - box.left) * view.width) / box.width;
+  const y = ((event.clientY - box.top) * view.total) / box.height - view.head;
+  const { f, window: { k, x0, y0 } } = view;
+  if (x < 0 || x > view.width || y < 0 || y > f.height) return null;
+  const [lon, lat] = f.lonlat(x / (f.scale * k) + x0, y / (f.scale * k) + y0);
+  return { lat, lon: ((lon + 540) % 360) - 180 };
+}
+
 /**
  * options: {office, base, points, excluded:Set, ramp, title, period, detail, sourceLine,
  *           extent, smooth, shading, keep, dots, values, clip, method, terrain, fine, note, zoom, noData}.
  * `noData` names the grey of the key, "No Nearby Reports" unless given. `unit` is the word beside the
  * color bar, "Inches" unless given.
  * `zoom` ({k, lon, lat} or null) picks the part of the map to draw; the analysis ignores it.
+ * `towns` ([{name, lat, lon}], largest first) names more of a zoomed map, only where nothing else is.
+ * `mark` ({lat, lon, label(estimate)}) rings a chosen spot and tags it with what `label` returns.
  * A point with `early: true` is drawn as a diamond and takes no part in the shading.
  * Returns what hovering needs, with the fitted terrain trend and whether it was applied.
  */
@@ -366,6 +448,9 @@ export function drawMap(canvas, options) {
   }
 
   layoutDots(dots, spacing, d => !taken.free(around(d, radiusPx)));
+  // the chosen spot's tag keeps amounts and town names from under it
+  const mark = options.mark && tagFor(ctx, g, f, options.mark, grid && valueIn({ f, grid, sd, nx, ny, cell }, options.mark).estimate);
+  if (mark) { taken.add(mark.box); taken.add(mark.ring); }
   for (const [name, x, y, tx, ty] of cities) {
     ctx.fillStyle = "#222"; ctx.fillRect(x - 2, y - 2, 4, 4);
     halo(ctx, name, tx, ty, "#333");
@@ -412,6 +497,9 @@ export function drawMap(canvas, options) {
       }
     }
   }
+  // zoomed in, Census towns fill the room that is left: no report is ever hidden for a name
+  const extra = window_.k >= 1.5 && options.towns ? townLabels(ctx, g, f, options.towns, taken, cities) : 0;
+  if (mark) mark.draw();
   ctx.restore();
   ctx.strokeStyle = "#222"; ctx.lineWidth = 1; ctx.strokeRect(0.5, HEAD + 0.5, W - 1, f.height - 1);
 
@@ -479,7 +567,7 @@ export function drawMap(canvas, options) {
   ctx.textAlign = "left";
 
   return { f, window: window_, ratio, dots, grid, sd, nx, ny, cell, cells, kept, trend, offices, applied,
-           total, width: W, head: HEAD, ramp };
+           total, width: W, head: HEAD, ramp, townNames: extra };
 }
 
 /** Pointer position on the map: nearest dot and the estimate under the pointer. */

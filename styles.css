@@ -36,7 +36,7 @@ button.primary, button.on { background: var(--accent); border-color: var(--accen
 .status p { margin: 4px 0; }
 .status .error { color: #c62828; font-weight: 600; }
 .no-map .layout { grid-template-columns: minmax(0, 1fr); }
-.no-map .toolbar, .no-map .zoombar, .no-map .observers, .no-map .analysis, .no-map .note, .no-map #stats, .no-map .reports { display: none; }
+.no-map .toolbar, .no-map .finder, .no-map #point, .no-map #townbox, .no-map .zoombar, .no-map .observers, .no-map .analysis, .no-map .note, .no-map #stats, .no-map .reports { display: none; }
 .nsa .reportsonly, .nsa .observers, .nsa .analysis, .nsa .reports, .nsa .note, .nsa aside h2, .nsa #products { display: none; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 8px; }
 .toolbar label, .set label { display: inline-flex; gap: 5px; align-items: center; }
@@ -65,6 +65,29 @@ canvas { display: block; width: 100%; height: auto; border: 1px solid var(--line
 #map.dragging { cursor: grabbing; }
 .zoombar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 6px; }
 .zoombar button { min-width: 36px; }
+.finder { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-bottom: 8px; }
+.finder > label { font-weight: 600; font-size: 13px; }
+.combo { position: relative; flex: 0 1 320px; min-width: 200px; }
+.combo input { width: 100%; box-sizing: border-box; }
+#matches { position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 2px); margin: 0; padding: 4px 0; list-style: none;
+  max-height: 300px; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px #0003; }
+#matches li { padding: 6px 12px; cursor: pointer; }
+#matches li[aria-selected="true"], #matches li:hover { background: var(--accent); color: #fff; }
+#matches li.none { cursor: default; color: var(--dim); background: none; }
+.point { background: var(--panel); border: 2px solid var(--accent); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
+.point p { margin: 4px 0; }
+.point .name { font-weight: 700; }
+.point .value { font-size: 28px; font-weight: 700; line-height: 1.2; }
+.point .value small { font-size: 13px; font-weight: 400; color: var(--dim); margin-left: 6px; }
+.point h3 { font-size: 12px; color: var(--dim); margin: 10px 0 0; font-weight: 600; }
+.point ul { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+.point li { padding: 5px 0; border-bottom: 1px solid var(--line); }
+.point li small { display: block; color: var(--dim); }
+.point .actions { display: flex; gap: 6px; margin-top: 8px; }
+#townbox { margin: 16px 0; }
+#townbox summary { cursor: pointer; font-weight: 700; font-size: 17px; }
+#townbox .scroll { margin: 8px 0; max-width: 560px; }
+#townbox td button { border: 0; padding: 0; background: none; color: var(--accent); }
 .tip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--line);
   border-radius: 6px; padding: 4px 8px; font-size: 12px; z-index: 2; width: max-content; max-width: min(320px, 90%); }
 .note { color: var(--dim); font-size: 12.5px; }

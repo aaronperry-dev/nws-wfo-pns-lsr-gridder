@@ -2,10 +2,11 @@ import { fetchLsr, fetchPns, productUrl } from "./archive.js";
 import { NOT_CONTIGUOUS, areaWindow, countyLines, inArea, maxDays, mergeBase, needsOfficeFiles, officesArea, regionArea } from "./areas.js";
 import { RAMPS, shade } from "./grid.js";
 import { crossValidate } from "./analysis.js";
-import { drawMap, mapBox, probe, stationsFor } from "./map.js";
+import { drawMap, spotAt, valueIn, mapBox, probe, stationsFor } from "./map.js";
 import { HOUR, LATENCY, SOURCE as MRMS_NAME, accumulate, blockKm, domainOf, locator, matchPeriod, period as mrmsPeriod, reportsEnd, sampler as mrmsSampler, shareAt, toReports } from "./mrms.js";
 import { SOURCE as NSA_NAME, cellsIn, endTimes, sampler as nsaSampler, stampOf, timeOf, total as nsaTotal } from "./nsa.js";
 import { loadTerrain } from "./terrain.js";
+import { findTowns, insideTest, nameSpot, nearestReports, townsIn } from "./towns.js";
 import { zoomControls, zoomOf } from "./viewport.js";
 import { ELEMENTS, GROUPS, TRACE, UNITS, combine, earlyReadings, hasTotals, isoTime, reportsUsed, openingElement, partialReports, select, shownTime, showAmount, sourceGroup, toCsv, zonedToUtc, titleCase } from "./reports.js";
 
@@ -259,6 +260,9 @@ async function searchNsa(query, area) {
     rows = [];
     excluded.clear();
     zoom = null;
+    spot = null;
+    $("town").value = "";
+    closeMatches();
     const label = area.kind === "region" ? area.name : `NWS ${area.name}${area.kind === "office" ? ` (${area.id})` : ""}`;
     say([[`${label}: ${NSA_NAME}, ${hours} hours from ${stamped(end - hours * HOUR, tz)} to ${stamped(end, tz)}.`],
          [`NOHRSC makes this analysis from precipitation estimates and observers' reports. None of this page's PNS or LSR reports are added to it. `
@@ -368,6 +372,9 @@ async function search() {
              mrms: mrms?.reports.length ? mrms : null, combined: new Map(), scores: new Map() };
     excluded.clear();
     zoom = null;
+    spot = null;
+    $("town").value = "";
+    closeMatches();
     showAll = false;
     $("cutoff").value = "";
     $("bgend").value = "";
@@ -404,6 +411,244 @@ async function search() {
   }
 }
 
+// ------------------------------------------------------------ looking up a place
+
+let spot = null;                 // {lat, lon, name} found by name or tapped on the map
+let matches = [], active = -1;   // the towns offered under the search box
+
+/** The test for a place being inside the searched area, made once a search. */
+function insideFor() {
+  const mine = data;
+  return (mine.locating ||= Promise.all([locatorFor(mine.area, mine.base), townsIn(mapBox(mine.office, rows, "area"))])
+    .then(([where, towns]) => (mine.inside = insideTest(where, towns))));
+}
+
+/** Longitude as this office's map counts it. */
+const mapLon = lon => (data.office.wrap && lon > 0 ? lon - 360 : lon);
+
+/** Census towns for what a zoomed map shows, or null until they are in (it is then drawn again). */
+function viewTowns() {
+  if (!zoom || zoom.k < 1.5) return null;
+  const [w, s, e, n] = mapBox(data.office, rows, data.nsa ? "area" : $("extent").value);
+  const dx = (e - w) / zoom.k, dy = (n - s) / zoom.k;
+  const box = [zoom.lon - dx, zoom.lat - dy, zoom.lon + dx, zoom.lat + dy].map(v => Math.round(v * 2) / 2);
+  const key = box.join();
+  if (data.labels?.key !== key) {
+    const mine = data;
+    mine.labels = { key, towns: mine.labels?.towns ?? null };
+    townsIn(box).then(towns => {
+      if (data !== mine || mine.labels.key !== key || mine.labels.towns === towns) return;
+      mine.labels.towns = towns;
+      renderMap();
+    }, () => {});                       // without the files the map keeps its cities
+  }
+  return data.labels.towns;
+}
+
+const placesNow = () => (data.nsa ? 1 : ELEMENTS[element].places);
+const unitNow = () => (data.nsa ? "in" : unitOf());
+const shownValue = v => `${v.toFixed(placesNow())} ${unitNow()}`;
+
+/** The mapped value at a place, or null. The snowfall analysis is read from its own grid. */
+function valueAtPlace(place) {
+  if (!data.nsa) return valueIn(view, { lat: place.lat, lon: place.lon }).estimate;
+  const v = data.nsa.at(place.lat, place.lon);
+  return Number.isNaN(v) ? null : v;
+}
+
+const spotMark = () => spot && {
+  lat: spot.lat, lon: spot.lon,
+  label: estimate => {
+    const v = data.nsa ? valueAtPlace(spot) : estimate;
+    return v === null ? spot.name : `${spot.name}: ${shownValue(v)}`;
+  },
+};
+
+function setSpot(next) {
+  spot = next;
+  if (!spot) $("town").value = "";
+  renderMap();
+  renderPoint();
+}
+
+/** Goes to a place: about 100 km across, or closer if the map already is. */
+function showSpot(next) {
+  zoom = { k: Math.max(zoom?.k ?? 1, view.f.wide / 100), lon: mapLon(next.lon), lat: next.lat };
+  setSpot(next);
+}
+
+async function tapSpot(where) {
+  const mine = data;
+  const towns = await townsIn([where.lon - 0.6, where.lat - 0.5, where.lon + 0.6, where.lat + 0.5]).catch(() => []);
+  if (data !== mine) return;
+  $("town").value = "";
+  setSpot({ ...where, name: nameSpot(towns, where) });
+}
+
+/** The card for the chosen place: what the map says there, and the reports closest to it. */
+function renderPoint() {
+  const card = $("point");
+  card.hidden = !spot || !view;
+  if (card.hidden) return;
+  if (!data.inside) insideFor().then(() => renderPoint(), () => {});
+  const lines = [node("p", spot.name, "name")];
+  const estimate = valueAtPlace(spot);
+  const background = !data.nsa && backgroundApplies() && $("background").checked ? backgroundFor() : null;
+  if (estimate === null) {
+    lines.push(node("p", data.nsa ? "The analysis has no value here." : "No estimate here: no report is close enough.", "hint"));
+  } else {
+    const value = node("p", shownValue(estimate), "value");
+    value.append(node("small", data.nsa ? `${data.nsa.hours} h snowfall` : PRODUCTS[element].toLowerCase()));
+    lines.push(value);
+  }
+  if (background) {
+    const mrms = background.at(spot.lat, spot.lon);
+    if (!Number.isNaN(mrms)) lines.push(node("p", `MRMS alone: ${mrms.toFixed(2)} in`, "hint"));
+  } else if (!data.nsa && backgroundApplies()) {
+    lines.push(node("p", "Tick “MRMS rainfall background” to compare with MRMS.", "hint"));
+  }
+  if (data.inside && !data.inside(spot)) lines.push(node("p", "Outside the selected area.", "hint"));
+
+  if (!data.nsa && !isMrms()) {
+    const list = node("ul");
+    for (const { row, miles, dir } of nearestReports(used(), spot)) {
+      const item = node("li");
+      item.append(node("b", amountText(row.value)), ` · ${miles < 0.1 ? "here" : `${miles.toFixed(miles < 10 ? 1 : 0)} mi ${dir}`} · ${row.name}`,
+        node("small", [row.source || row.kind, when(row.time, data.office.tz), row.period && `${row.period} total`].filter(Boolean).join(" · ")));
+      list.append(item);
+    }
+    if (list.children.length) lines.push(node("h3", "Nearest Reports"), list);
+  }
+  const actions = node("div", undefined, "actions");
+  for (const [text, act] of [["Zoom here", () => showSpot(spot)], ["Clear", () => setSpot(null)]]) {
+    const button = node("button", text);
+    button.type = "button";
+    button.onclick = act;
+    actions.append(button);
+  }
+  card.replaceChildren(...lines, actions);
+}
+
+function closeMatches() {
+  matches = [];
+  active = -1;
+  $("matches").hidden = true;
+  $("town").setAttribute("aria-expanded", "false");
+  $("town").removeAttribute("aria-activedescendant");
+}
+
+function listMatches(message) {
+  const list = $("matches");
+  list.replaceChildren(...matches.map((town, i) => {
+    const item = node("li", `${town.name}, ${town.st}`);
+    item.id = `match${i}`;
+    item.setAttribute("role", "option");
+    item.setAttribute("aria-selected", i === active);
+    // before the box loses focus and closes the list
+    item.onpointerdown = event => { event.preventDefault(); choose(town); };
+    return item;
+  }));
+  if (!matches.length) list.append(node("li", message, "none"));
+  list.hidden = false;
+  $("town").setAttribute("aria-expanded", "true");
+  if (active >= 0) $("town").setAttribute("aria-activedescendant", `match${active}`);
+}
+
+async function suggest() {
+  const query = $("town").value, mine = data;
+  if (!data || query.trim().length < 2) return closeMatches();
+  try {
+    const box = mapBox(data.office, rows, "area"), [west, south, east, north] = box;
+    const [towns, inside] = await Promise.all([townsIn(box), insideFor()]);
+    if (data !== mine || $("town").value !== query) return;
+    // the files are whole states; only towns the map can show are offered
+    const onMap = towns.filter(t => mapLon(t.lon) >= west && mapLon(t.lon) <= east && t.lat >= south && t.lat <= north);
+    matches = findTowns(onMap, query, { inside });
+    active = matches.length ? 0 : -1;
+    listMatches("No town by that name on this map.");
+  } catch (error) {
+    matches = [];
+    listMatches(`Could not load the town list: ${error.message}`);
+  }
+}
+
+function choose(town) {
+  if (!view) return;
+  const name = `${town.name}, ${town.st}`;
+  $("town").value = name;
+  closeMatches();
+  $("town").blur();
+  showSpot({ lat: town.lat, lon: town.lon, name });
+}
+
+function finderKeys(event) {
+  if (event.key === "Escape") return closeMatches();
+  if (!matches.length) return;
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    active = (active + (event.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length;
+    listMatches();
+  } else if (event.key === "Enter") choose(matches[Math.max(0, active)]);
+  else return;
+  event.preventDefault();
+}
+
+const MAJOR = 30;                // towns listed on the page; the download has them all
+
+/** The towns inside the searched area, largest first. */
+async function areaTowns() {
+  const mine = data;
+  const [towns, inside] = await Promise.all([townsIn(mapBox(mine.office, rows, "area")), insideFor()]);
+  return (mine.towns ||= towns.filter(inside));
+}
+
+/** The value of each town and, under a rainfall background, what MRMS alone has there. */
+function townValues(towns) {
+  const background = !data.nsa && backgroundApplies() && $("background").checked ? backgroundFor() : null;
+  return towns.map(town => {
+    const mrms = background ? background.at(town.lat, town.lon) : NaN;
+    return { town, value: valueAtPlace(town), mrms: Number.isNaN(mrms) ? null : mrms, under: Boolean(background) };
+  });
+}
+
+function renderTowns() {
+  if (!$("townbox").open || !data || !view) return;
+  const mine = data;
+  areaTowns().then(towns => {
+    if (data !== mine || !view) return;
+    const listed = townValues(towns.slice(0, MAJOR)).sort((a, b) => (b.value ?? -1) - (a.value ?? -1));
+    const under = listed[0]?.under;
+    const head = node("tr");
+    head.append(node("th", "Town"), node("th", data.nsa ? "Analysis" : "Mapped"), ...(under ? [node("th", "MRMS alone")] : []));
+    $("towntable").replaceChildren(head, ...listed.map(({ town, value, mrms }) => {
+      const row = node("tr"), name = node("td"), button = node("button", `${town.name}, ${town.st}`);
+      button.type = "button";
+      button.onclick = () => { choose(town); $("finder").scrollIntoView({ behavior: "smooth" }); };
+      name.append(button);
+      row.append(name, node("td", value === null ? "—" : shownValue(value)),
+        ...(under ? [node("td", mrms === null ? "—" : `${mrms.toFixed(2)} in`)] : []));
+      return row;
+    }));
+    $("townnote").textContent = towns.length
+      ? `The ${listed.length} largest of ${towns.length} towns in the area, highest amount first. A dash means no estimate there.`
+      : "No Census towns in this area.";
+    $("towncsv").disabled = !towns.length;
+  }, error => {
+    if (data === mine) $("townnote").textContent = `Could not load the town list: ${error.message}`;
+  });
+}
+
+async function saveTowns() {
+  const towns = await areaTowns();
+  const rowsOut = townValues(towns), under = rowsOut[0]?.under;
+  const quote = text => (/[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text);
+  const number = (v, places) => (v === null ? "" : v.toFixed(places));
+  const column = data.nsa ? "snowfall_in" : `${element}_${unitNow()}`;
+  const lines = [`town,state,latitude,longitude,${column}${under ? ",mrms_in" : ""}`,
+    ...rowsOut.map(({ town, value, mrms }) => [quote(town.name), town.st, town.lat, town.lon, number(value, placesNow()),
+      ...(under ? [number(mrms, 2)] : [])].join(","))];
+  save(new Blob([lines.join("\n") + "\n"], { type: "text/csv" }), `${fileStem()}_towns.csv`);
+}
+
 // ------------------------------------------------------------ showing results
 
 function peakCell() {
@@ -424,7 +669,7 @@ function renderNsaMap() {
     sourceLine: `${NSA_NAME}, NOAA`,
     count: top ? `Peak ${top.value.toFixed(1)} in` : "",
     extent: "area", shading: $("shading").checked, clip: $("clip").checked, dots: false, values: false,
-    zoom, noData: "No Analysis", unit: UNITS.in.title,
+    zoom, noData: "No Analysis", unit: UNITS.in.title, towns: viewTowns(), mark: spotMark(),
   });
   zoom = zoomOf(view.f, view.window);
   controls.drawn();
@@ -449,6 +694,8 @@ function renderNsa() {
   );
   $("png").disabled = $("csv").disabled = !cells.length;
   $("clip").disabled = !$("shading").checked;
+  renderPoint();
+  renderTowns();
   $("map").setAttribute("aria-label", `Map of the ${data.nsa.hours} hour snowfall analysis for ${data.area.name}`);
 }
 
@@ -658,6 +905,8 @@ function render() {
   markEarly();
   renderMap();
   renderTiming();
+  renderPoint();
+  renderTowns();
   renderStats();
   renderTable();
   clearTimeout(scoring);
@@ -760,7 +1009,7 @@ function renderMap() {
     extent: $("extent").value, smooth: $("smooth").value,
     shading: $("shading").checked, keep: $("keep").checked, dots: $("dots").checked, values: $("values").checked, clip: $("clip").checked,
     method, terrain: ground, fine: $("fine").checked, zoom, noData: isMrms() || background ? "No MRMS Analysis Nearby" : undefined,
-    unit: UNITS[unitOf()].title,
+    unit: UNITS[unitOf()].title, towns: viewTowns(), mark: spotMark(),
     note: method === "kriging" ? "Kriging" : method === "natural" ? "Natural Neighbor" : `Barnes, ${$("smooth").value}`,
   });
   zoom = zoomOf(view.f, view.window);
@@ -998,9 +1247,21 @@ function click(event) {
   if (!touch && event.detail > 1) { takeBack?.(); takeBack = null; return; }   // a double-click only zooms
   takeBack = null;
   const at = probe($("map"), view, event);
+  if (!at.best) {                                      // no report there: look at the spot itself
+    const where = spotAt($("map"), view, event);
+    tapped = null;
+    hover(event);
+    if (!where) return;
+    if (touch) return tapSpot(where);
+    const before = spot;
+    let done = false;
+    const wait = setTimeout(() => { done = true; tapSpot(where); }, 300);
+    takeBack = () => (done ? setSpot(before) : clearTimeout(wait));
+    return;
+  }
   // a first tap on a touch screen only shows the details
-  if (!at.best || !at.best.shown || at.best.p.early || (touch && tapped !== at.best.p.key)) {
-    tapped = at.best ? at.best.p.key : null;
+  if (!at.best.shown || at.best.p.early || (touch && tapped !== at.best.p.key)) {
+    tapped = at.best.p.key;
     hover(event);
     return;
   }
@@ -1104,6 +1365,12 @@ async function start() {
   $("dots").onchange = () => { dotsHidden = false; render(); };
   $("values").onchange = () => { valuesHidden = false; render(); };
   $("cutoff").onchange = render;
+  $("town").oninput = suggest;
+  $("town").onfocus = suggest;
+  $("town").onkeydown = finderKeys;
+  $("town").onblur = closeMatches;
+  $("townbox").ontoggle = renderTowns;
+  $("towncsv").onclick = saveTowns;
   $("showall").onclick = () => { showAll = true; renderTable(); };
   $("restore").onclick = () => { leftOut().clear(); render(); };
   $("png").onclick = () => {

@@ -50,6 +50,22 @@ Examples: `?office=GYX&start=2026-02-22&end=2026-02-23&source=both`,
   the coast, not the ground height, set the pattern, so compare the map with it off.
 - Large searches start with value labels off.
 
+## Looking Up a Town
+
+Type a name in **Find a town** (`Fryeburg`, or `Portland, ME`), or click or tap any spot on the map
+that has no report dot. The map marks the place, and a card beside it shows:
+
+- the mapped amount there, read from the same grid as the shading, so zooming does not change it;
+- what MRMS alone has there, when the MRMS rainfall background is ticked;
+- the five nearest reports in use, with distance, direction, observer type and time.
+
+The mark is part of the saved PNG; press **Clear** on the card to remove it. **Town amounts**, below
+the map, lists the 30 largest towns in the area by amount, and **Download all towns (CSV)** saves every
+town in the area. Amounts at towns are estimates from the analysis, not observations.
+
+Town files (`data/towns`, one per state) are fetched only when you search, tap, zoom in or open the
+table, and only for the states the map reaches.
+
 ## When There Are No Reports (MRMS)
 
 If a search finds no snowfall, precipitation or snow depth report with coordinates (in the
@@ -176,7 +192,8 @@ CSV and PNG). Both use the colors and whole-mph steps of the NWS Portland/Gray w
 Space is handed out in order, and nothing is drawn over something placed before it: report dots
 you left out and the largest report, then city names, then other dots, then values. In crowded
 places only some dots are drawn (the largest, then the middle value of each small patch), and
-the map says how many. Every report still goes into the shading, hovering, statistics and CSV.
+the map says how many. Zoomed in, Census town names fill the space that is left: they are placed
+after every dot and value, so they never cover or push out a report. Every report still goes into the shading, hovering, statistics and CSV.
 County lines are dropped on very wide maps, and coastlines and borders are drawn thin. No
 latitude or longitude lines are drawn: the edges where each office's background was cut to a
 rectangle are left out, and lakes on the Canadian border are painted as water, so the border
@@ -346,6 +363,10 @@ Map backgrounds: NWS county warning area boundaries, US Census Bureau state and 
 Natural Earth countries and lakes, and city names from [GeoNames](https://www.geonames.org/)
 (CC BY 4.0).
 
+Town names for the lookup and zoomed maps: US Census Bureau 2019 places, and in New England, New York
+and other states where towns govern, county subdivisions. Populations and town-centre positions come
+from GeoNames where it has the town.
+
 MRMS precipitation (only when there are no snow, rain or snow depth reports, or when asked for) comes from NOAA's open data on
 AWS, [`noaa-mrms-pds`](https://registry.opendata.aws/noaa-mrms-pds/), whose files allow reading from
 any web page:
@@ -401,7 +422,9 @@ node --test        # Node 20.3 or newer; no packages to install
 | `js/terrain.js` | elevation tiles |
 | `js/map.js` | canvas map |
 | `js/viewport.js` | zooming and panning |
-| `data/` | office list, regions and map backgrounds |
+| `js/towns.js` | Census towns: loading, search, distances and nearest reports |
+| `data/` | office list, regions, map backgrounds and town lists |
+| `tools/build_towns.py` | rebuilds `data/towns` |
 | `tools/build_mapdata.py` | rebuilds the office list and office map backgrounds |
 | `tools/build_regions.py` | rebuilds `data/regions.json` and `data/us.json` |
 | `tools/build_lakes.py` | rebuilds `data/lakes.json`, the lakes on the Canadian border |
@@ -426,6 +449,10 @@ Then, with `pip install pyshp shapely`, run `python3 tools/build_regions.py THAT
 The lakes come from Natural Earth's
 [`ne_10m_lakes.geojson`](https://github.com/nvkelso/natural-earth-vector):
 `python3 tools/build_lakes.py ne_10m_lakes.geojson`.
+
+The town lists need `county-subdivision.json`, `place.json` and `state.json` from the Census Bureau's
+[`citysdk`](https://github.com/uscensusbureau/citysdk) (`v2/GeoJSON/500k/2019`) and `cities.pbf`:
+`python3 tools/build_towns.py THAT_FOLDER`.
 
 ---
 

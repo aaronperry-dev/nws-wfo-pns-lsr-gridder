@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    # every 6 hours, to copy in new NOHRSC snowfall analyses (times are UTC)
+    - cron: "40 2,8,14,20 * * *"
 
 permissions:
   contents: read
@@ -22,10 +25,27 @@ jobs:
       - name: Test
         run: node --test
 
+      # NOHRSC's files cannot be read by a page on another site, so the site keeps copies.
+      # The cache carries them from one build to the next, so only new files are downloaded.
+      - name: Keep snowfall analyses between builds
+        if: github.event_name != 'pull_request'
+        uses: actions/cache@v6
+        with:
+          path: nsa
+          key: nsa-${{ github.run_id }}
+          restore-keys: nsa-
+
+      - name: Copy NOHRSC snowfall analyses
+        if: github.event_name != 'pull_request'
+        continue-on-error: true      # the site still deploys if NOHRSC is down
+        timeout-minutes: 30
+        run: node tools/nsa.mjs nsa
+
       - name: Build site
         run: |
           mkdir _site
           cp -r index.html styles.css js data _site/
+          if [ -f nsa/index.json ]; then cp -r nsa _site/ && rm _site/nsa/state.json; fi
 
       - name: Upload site
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

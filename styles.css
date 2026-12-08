@@ -37,6 +37,7 @@ button.primary, button.on { background: var(--accent); border-color: var(--accen
 .status .error { color: #c62828; font-weight: 600; }
 .no-map .layout { grid-template-columns: minmax(0, 1fr); }
 .no-map .toolbar, .no-map .zoombar, .no-map .observers, .no-map .analysis, .no-map .note, .no-map #stats, .no-map .reports { display: none; }
+.nsa .reportsonly, .nsa .observers, .nsa .analysis, .nsa .reports, .nsa .note, .nsa aside h2, .nsa #products { display: none; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 8px; }
 .toolbar label, .set label { display: inline-flex; gap: 5px; align-items: center; }
 .set { display: flex; flex-wrap: wrap; gap: 4px 10px; }

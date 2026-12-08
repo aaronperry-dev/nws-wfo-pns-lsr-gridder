@@ -235,3 +235,28 @@ test("natural neighbour reproduces a uniform field and is scored without the tar
   const odd = stations.map((s, i) => ({ ...s, v: i === 0 ? 16 : 6 }));
   assert.ok(Math.abs(crossValidate(odd, [0], { method: "natural" }).mae - 10) < 1e-6);
 });
+
+test("with a background, the map is the background plus the reports' differences from it", () => {
+  // the background rises to the east; the reports read 1 more than it does, all in one corner
+  const background = x => x / 100;
+  const stations = [];
+  for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) stations.push({ x: 5 + 6 * i, y: 5 + 6 * j, z: 0, b: background(5 + 6 * i), v: background(5 + 6 * i) + 1 });
+  for (const method of ["kriging", "natural", "barnes"]) {
+    const f = buildField(stations, { wide: 200, tall: 100, method, smooth: "Standard", background });
+    const at = (x, y) => f.grid[Math.floor(y / f.cell) * f.nx + Math.floor(x / f.cell)];
+    assert.ok(Math.abs(at(20, 20) - 1.2) < 0.05, `${method} near reports ${at(20, 20)}`);
+    assert.ok(Math.abs(at(180, 80) - 1.8) < 0.02, `${method} far from reports ${at(180, 80)}`);
+    const score = crossValidate(stations, stations.map((_, i) => i), { method, smooth: "Standard", background: true });
+    assert.ok(score.mae < 0.01, `${method} miss ${score.mae}`);
+  }
+});
+
+test("a background is nowhere shaded where it has no value, and a report keeps its amount", () => {
+  const background = x => (x > 100 ? NaN : 2);
+  const stations = [{ x: 20, y: 20, z: 0, v: 0.5, b: 2 }, { x: 60, y: 40, z: 0, v: 3, b: 2 }];
+  const f = buildField(stations, { wide: 200, tall: 100, method: "kriging", background, keep: true });
+  const at = (x, y) => f.grid[Math.floor(y / f.cell) * f.nx + Math.floor(x / f.cell)];
+  assert.ok(Number.isNaN(at(150, 50)));
+  assert.equal(at(20, 20), 0.5);
+  assert.equal(at(60, 40), 3);
+});

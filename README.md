@@ -20,7 +20,9 @@ Unofficial. Not an NWS product.
    most, or 7 for areas with more than 8 offices.
 2. Choose PNS, LSR or both. "Through noon the next day" picks up the morning observations
    that follow a storm. **MRMS radar-gauge estimate only** skips the reports and maps the MRMS
-   analysis, which is also what the page falls back on when there are none.
+   analysis, which is also what the page falls back on when there are none. **NOHRSC
+   snowfall (NSA) only** maps NOAA's gridded snowfall totals without any reports (see
+   [NOHRSC Snowfall Analysis](#nohrsc-snowfall-analysis-nsa)).
 3. Press **Get reports**.
 
 On the map you can switch element (Snowfall, Precipitation, Snow depth, Wind gust, Wind speed), view, smoothing, shading, dots and values, filter by observer type
@@ -78,9 +80,56 @@ Reports menu (`source=mrms`) asks for it directly.
 - **Where it works.** Dates from 14 October 2020 (when the Pass 2 files begin). The contiguous
   states use the CONUS domain, and offices in Alaska, Hawaii, Puerto Rico and Guam use their own.
   Screening of partial reports and the "Snow ended" time do not apply to it.
-- **Only when there are none.** It does not fill gaps in a search that has some rain or snow
-  reports, such as one office of several with none. Where those reports exist the page shows them
-  and nothing else.
+- **Only when there are none.** The stand-in does not fill gaps in a search that has some rain or
+  snow reports. For rain, the background below does that, when you switch it on.
+
+## MRMS Rainfall Background
+
+On a **Precipitation** map made from reports, tick **MRMS rainfall background** under Analysis. The
+reports' differences from MRMS are interpolated and added back to it. The correction fades out
+between 25 and 40 km from the nearest report, so farther out the map shows MRMS alone.
+
+- **The period matters.** A report does not say reliably how long its total covers (some tables
+  labelled "24 hour" hold running two-day totals). *Automatic* ends the total at the hour by which
+  three quarters of the reports were taken, and picks 24, 48 or 72 hours by comparing MRMS with the
+  reported total over all report sites. The line under the checkbox says what was used and how the
+  two compare. Choose the length and ending time yourself when it looks wrong.
+- **Average miss** shows the score with and without the background.
+- Terrain adjustment is off while the background is on: MRMS already has terrain detail.
+- **Snowfall has no such option.** In testing, MRMS lost much of the snow between radars and behind
+  blocked beams.
+
+Tested on morning CoCoRaHS and COOP totals for 10 rain events (GYX, BOX, ALY and BTV, May to
+November 2026), predicting held-out reports:
+
+| Reports Used | Reports Only | Reports on MRMS |
+|---|---|---|
+| All but the one predicted | 0.21 in | 0.20 in |
+| None within 20 km | 0.31 in | 0.23 in |
+| None within 40 km | 0.40 in | 0.25 in |
+| Only 30 in the whole region | 0.39 in | 0.25 in |
+
+The period for each event (24 or 48 hours) was matched using the event's average reported total,
+which may flatter MRMS a little. Scores are at places that have observers.
+
+## NOHRSC Snowfall Analysis (NSA)
+
+Choose **NOHRSC snowfall (NSA) only** in the Reports menu, then the length (6, 12, 24 or
+48 hours) and the ending time. It is NOAA's own gridded analysis, about 4 km, shown as it is: no
+PNS or LSR report from this page goes into it. (NOHRSC itself draws on observers' reports.)
+
+- NOHRSC publishes 6, 24 and 48 hour files (and 72, not used). The **12 hour** total is two 6 hour files added.
+- **Copies.** NOHRSC's server does not let a page on another site read its files, so the build
+  workflow copies them into the site (`tools/nsa.mjs`) every 6 hours: the current winter from
+  1 October, plus the past storms listed in `tools/nsa-storms.txt`. Recent analyses are revised by
+  NOHRSC, so the last 5 days are checked again. The first build downloads the whole season, which
+  takes several minutes. If NOHRSC is down, the site still deploys with the copies it has.
+- **Where.** The 48 contiguous states.
+- **Odd single cells.** A few cells next to the coast or other gaps can be far off their
+  neighbours (57 in beside 11 in near Eastport, Maine, for the 48 hours ending 00Z 27 January 2026).
+  They are in NOHRSC's file and are shown as published, so check where **Highest** is.
+- GitHub pauses scheduled workflows in a public repository after 60 days without commits. If the
+  newest time in the menu is old, run the workflow by hand and re-enable the schedule.
 
 ## Wind Speed and Gusts
 
@@ -278,6 +327,9 @@ was 6.5 in. That is one rain storm, and not snow.
 
 ## Data Sources
 
+NSA files come from `https://www.nohrsc.noaa.gov/snowfall_v2/data/YYYYMM/sfav2_CONUS_{6,24,48}h_YYYYMMDDHH.tif`,
+read by the build (one request at a time, with a pause), and served from the site's `nsa/` folder.
+
 Reports are requested by your browser from the
 [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu/) archive. No key or server is needed.
 
@@ -307,6 +359,9 @@ Opening `index.html` directly will not work; serve the folder:
 python3 -m http.server 8000     # then open http://localhost:8000
 ```
 
+For the snowfall analysis, first copy a few days of it:
+`node tools/nsa.mjs nsa --from 2026-01-25 --to 2026-01-27`
+
 ## Build and Deploy
 
 GitHub Actions does both (`.github/workflows/deploy.yml`). Set this once: repository
@@ -314,6 +369,7 @@ GitHub Actions does both (`.github/workflows/deploy.yml`). Set this once: reposi
 
 - A push to `main` runs the tests, copies the site files into `_site/` and deploys that folder.
 - A pull request runs the tests and the build, without deploying.
+- Every 6 hours the same workflow runs on a schedule, to copy in new snowfall analyses.
 - To deploy again by hand: **Actions → Build and deploy → Run workflow**.
 
 A failing test stops the deployment, so the previous version stays live. The map backgrounds in
@@ -330,6 +386,8 @@ node --test        # Node 20.3 or newer; no packages to install
 | `index.html`, `styles.css`, `js/app.js` | the dashboard |
 | `js/reports.js` | PNS and LSR parsing (snow, rain, snow depth, wind), units, time windows, combining |
 | `js/mrms.js` | MRMS: choosing and reading files, adding them up, making reports from blocks |
+| `js/nsa.js`, `tools/nsa.mjs` | NOHRSC snowfall analysis: reading the site's copies, and making them |
+| `tools/nsa-storms.txt` | past storms to keep snowfall analyses for |
 | `js/archive.js` | archive requests, their queue and cache |
 | `js/areas.js` | offices, regions and storm windows |
 | `js/grid.js` | color scales and Barnes gridding |

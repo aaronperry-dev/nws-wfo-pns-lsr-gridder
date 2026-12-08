@@ -89,13 +89,32 @@ export function mapBox(office, points, extent) {
 }
 
 /** Kilometre positions, values and elevations of the points that go into the analysis. */
-export function stationsFor(office, points, extent, used, terrain) {
+export function stationsFor(office, points, extent, used, terrain, background) {
   const f = frame(office, points, extent, longitude(office));
-  return used.map(p => {
+  const stations = used.map(p => {
     const [x, y] = f.km(p.lon, p.lat);
-    return { x, y, v: p.value, z: terrain ? terrain.at(p.lat, p.lon) : 0, g: p.office };
+    const station = { x, y, v: p.value, z: terrain ? terrain.at(p.lat, p.lon) : 0, g: p.office };
+    if (background) station.b = background.at(p.lat, p.lon);
+    return station;
   });
+  // a report the background does not reach has nothing to be compared with
+  return background ? stations.filter(s => !Number.isNaN(s.b)) : stations;
 }
+
+/** A gridded product on its own: its value at the middle of every pixel of the map. */
+function sampled(f, at) {
+  const cell = Math.max(0.8, f.wide / 720), nx = Math.ceil(f.wide / cell), ny = Math.ceil(f.tall / cell);
+  const grid = new Float32Array(nx * ny);
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++) {
+      const [lon, lat] = f.lonlat((i + 0.5) * cell, (j + 0.5) * cell);
+      grid[j * nx + i] = at(lat, lon);
+    }
+  }
+  return { grid, nx, ny, cell };
+}
+
+const samples = new Map();   // the last gridded product drawn, so that zooming samples nothing again
 
 function outline(ctx, f, rings, closed = true) {
   ctx.beginPath();
@@ -253,16 +272,28 @@ export function drawMap(canvas, options) {
   outline(ctx, g, base.states); ctx.fillStyle = "#efefec"; ctx.fill("evenodd");
   outline(ctx, g, base.area); ctx.fillStyle = "#fbfbf8"; ctx.fill("evenodd");
 
-  const stations = stationsFor(office, points, options.extent, used, options.terrain);
+  const stations = stationsFor(office, points, options.extent, used, options.terrain, options.background);
+  const background = options.background && ((x, y) => {
+    const [lon, lat] = f.lonlat(x, y);
+    return options.background.at(lat, lon);
+  });
   const elevation = options.terrain && ((x, y) => {
     const [lon, lat] = f.lonlat(x, y);
     return options.terrain.at(lat, lon);
   });
-  const field = stations.length ? buildField(stations, {
+  let alone = null;
+  if (options.surface) {
+    const key = `${options.surface.key} ${f.box}`;
+    if (!samples.has(key)) { samples.clear(); samples.set(key, sampled(f, options.surface.at)); }
+    alone = samples.get(key);
+  }
+  const field = alone ?? (stations.length ? buildField(stations, {
     wide: f.wide, tall: f.tall, method: options.method, smooth: options.smooth,
     terrain: Boolean(options.terrain), fine: options.fine, keep: options.keep, elevation,
     ground: options.terrain ? `${options.terrain.key} ${f.box}` : "",
-  }) : null;
+    background: background || null,
+    backgroundKey: options.background ? `${options.background.key} ${f.box}` : "",
+  }) : null);
   const { grid = null, sd = null, nx = 0, ny = 0, cell = 1, trend = null, offices = null, applied = false, kept = 0 } = field || {};
   const shaded = Boolean(grid && options.shading);
   // which reports fall in each pixel, for pointing at the map
@@ -385,7 +416,7 @@ export function drawMap(canvas, options) {
   ctx.strokeStyle = "#222"; ctx.lineWidth = 1; ctx.strokeRect(0.5, HEAD + 0.5, W - 1, f.height - 1);
 
   ctx.textBaseline = "alphabetic";
-  const count = `${used.length} Location${used.length === 1 ? "" : "s"}`;
+  const count = options.count ?? `${used.length} Location${used.length === 1 ? "" : "s"}`;
   const note = [options.note, applied && "Terrain-Adjusted"].filter(Boolean).join(" · ");
   ctx.font = "13px system-ui,sans-serif";
   const reserved = ctx.measureText(note).width + 30;

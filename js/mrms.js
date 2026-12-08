@@ -355,6 +355,62 @@ export async function accumulate({ domain, box, km, from, to, signal, progress, 
   return result;
 }
 
+// ------------------------------------------------------------------ as a background
+
+/** (lat, lon) -> inches from accumulated blocks, bilinear between block middles, NaN outside. */
+export function sampler(total) {
+  const { nx, ny, mm, lon, lat, dlon, dlat } = total;
+  return (y, x) => {
+    const u = ((((x - lon + 540) % 360) + 360) % 360 - 180) / dlon, v = (y - lat) / dlat;
+    if (u < -0.5 || v < -0.5 || u > nx - 0.5 || v > ny - 0.5) return NaN;
+    const i = Math.max(0, Math.min(nx - 2, Math.floor(u))), j = Math.max(0, Math.min(ny - 2, Math.floor(v)));
+    const a = Math.max(0, Math.min(1, u - i)), b = Math.max(0, Math.min(1, v - j));
+    let sum = 0, weight = 0;
+    for (const [di, dj, w] of [[0, 0, (1 - a) * (1 - b)], [1, 0, a * (1 - b)], [0, 1, (1 - a) * b], [1, 1, a * b]]) {
+      const value = mm[(j + dj) * nx + i + di];
+      if (value === value) { sum += w * value; weight += w; }
+    }
+    return weight > 0.25 ? sum / weight / MM_PER_INCH : NaN;
+  };
+}
+
+/** The hour by which three quarters of the reports were taken: when their totals were complete. */
+export function reportsEnd(rows) {
+  const times = rows.map(r => r.last ?? r.time).sort((a, b) => a - b);
+  return Math.round(times[Math.floor(0.75 * (times.length - 1))] / HOUR) * HOUR;
+}
+
+export const BACKGROUND_HOURS = [24, 48, 72];
+
+/** MRMS total over the report sites as a share of the reported total. */
+export function shareAt(rows, at) {
+  let mine = 0, theirs = 0;
+  for (const r of rows) {
+    const v = at(r.lat, r.lon);
+    if (!Number.isNaN(v)) { mine += v; theirs += r.value; }
+  }
+  return theirs > 0 ? mine / theirs : 1;
+}
+
+/**
+ * Picks 24, 48 or 72 hours by comparing the totals over all report sites, since a report does not
+ * say how long its total covers. A longer period is only fetched while the shorter one holds well
+ * under the reported total, and is only taken if it adds a good deal of what was missing.
+ * `load(hours)` gives {at(lat, lon), …} for the period of that many hours.
+ */
+export async function matchPeriod(rows, load) {
+  const ratio = got => shareAt(rows, got.at);
+  let best = await load(BACKGROUND_HOURS[0]), share = ratio(best);
+  for (const hours of BACKGROUND_HOURS.slice(1)) {
+    if (share >= 0.9) break;
+    const longer = await load(hours), more = ratio(longer);
+    if (!(more - share > 0.15 && Math.abs(more - 1) < Math.abs(share - 1))) break;
+    best = longer;
+    share = more;
+  }
+  return { ...best, share };
+}
+
 // ------------------------------------------------------------------ making reports
 
 /** Block size in km for an area with these bounds: fine for one office, coarser for a country. */

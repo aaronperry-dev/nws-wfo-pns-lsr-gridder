@@ -424,3 +424,26 @@ test("block positions are rounded to about 10 m, not left with arithmetic noise"
   assert.equal(report.lat, 43.885);
   assert.equal(report.lon, -70.02);
 });
+
+test("accumulated blocks can be sampled as inches", () => {
+  const total = { nx: 2, ny: 2, lon: -71, lat: 44, dlon: 0.5, dlat: -0.5, mm: new Float32Array([25.4, 50.8, NaN, 101.6]) };
+  const get = M.sampler(total);
+  assert.ok(Math.abs(get(44, -71) - 1) < 1e-6);
+  assert.ok(Math.abs(get(44, -70.75) - 1.5) < 1e-6);
+  assert.ok(Number.isNaN(get(43.5, -71)));
+  assert.ok(Number.isNaN(get(46, -71)));
+});
+
+test("the background period lengthens only while a good share of the rain is missing", async () => {
+  const rows = [{ lat: 0, lon: 0, value: 2, last: 12 * HOUR }, { lat: 0, lon: 0, value: 4, last: 12 * HOUR + 600000 }];
+  const run = async shares => {
+    const asked = [];
+    const got = await M.matchPeriod(rows, async hours => { asked.push(hours); return { hours, at: () => 3 * shares[hours] }; });
+    return [got.hours, asked];
+  };
+  assert.deepEqual(await run({ 24: 0.95 }), [24, [24]]);
+  assert.deepEqual(await run({ 24: 0.57, 48: 1.0, }), [48, [24, 48]]);
+  assert.deepEqual(await run({ 24: 0.8, 48: 0.82 }), [24, [24, 48]]);
+  assert.deepEqual(await run({ 24: 0.3, 48: 0.6, 72: 0.95 }), [72, [24, 48, 72]]);
+  assert.equal(M.reportsEnd(rows), 12 * HOUR);
+});

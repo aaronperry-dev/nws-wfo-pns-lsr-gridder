@@ -1,0 +1,5 @@
+# Past storms to keep NOHRSC snowfall analyses for, besides the current winter.
+# One storm per line: first date and last date, as YYYY-MM-DD. Add lines, commit, and the
+# next build fetches them. Each day adds about 8 files (roughly 0.5 MB in all).
+2026-01-25 2026-01-27
+2026-02-22 2026-02-23

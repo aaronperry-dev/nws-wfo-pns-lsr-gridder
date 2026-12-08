@@ -32,7 +32,19 @@
           <option value="pns">PNS only</option>
           <option value="lsr">LSR only</option>
           <option value="mrms">MRMS radar-gauge estimate only</option>
+          <option value="nsa">NOHRSC snowfall (NSA) only</option>
         </select>
+      </label>
+      <label class="nsaonly" hidden>Snowfall over
+        <select id="nsahours">
+          <option value="6">6 hours</option>
+          <option value="12">12 hours</option>
+          <option value="24" selected>24 hours</option>
+          <option value="48">48 hours</option>
+        </select>
+      </label>
+      <label class="wide nsaonly" hidden>Ending
+        <select id="nsaend"></select>
       </label>
       <label class="check">
         <input type="checkbox" id="morning" checked>
@@ -56,14 +68,14 @@
 
     <section id="results" hidden>
       <div class="toolbar">
-        <div id="elements" class="set" role="group" aria-label="What to map"></div>
-        <label>View
+        <div id="elements" class="set reportsonly" role="group" aria-label="What to map"></div>
+        <label class="reportsonly">View
           <select id="extent">
             <option value="area">Whole area</option>
             <option value="reports">All reports</option>
           </select>
         </label>
-        <label>Smoothing
+        <label class="reportsonly">Smoothing
           <select id="smooth">
             <option>Local</option>
             <option selected>Standard</option>
@@ -71,8 +83,8 @@
           </select>
         </label>
         <label class="check"><input type="checkbox" id="shading" checked>Shading</label>
-        <label class="check"><input type="checkbox" id="dots" checked>Dots</label>
-        <label class="check"><input type="checkbox" id="values" checked>Values</label>
+        <label class="check reportsonly"><input type="checkbox" id="dots" checked>Dots</label>
+        <label class="check reportsonly"><input type="checkbox" id="values" checked>Values</label>
         <label class="check"><input type="checkbox" id="clip" checked>Shade selected area only</label>
         <button type="button" id="png">Save PNG</button>
         <button type="button" id="csv">Download CSV</button>
@@ -96,6 +108,21 @@
           <label><input type="checkbox" id="terrain">Terrain adjustment</label>
           <label title="A grid with pixels half as wide"><input type="checkbox" id="fine">Fine detail</label>
         </div>
+        <div id="bgbox" class="set" hidden>
+          <label title="The reports' differences from MRMS are interpolated and added to it, so MRMS fills the gaps between them"><input type="checkbox" id="background">MRMS rainfall background</label>
+          <label>MRMS period
+            <select id="bghours">
+              <option value="auto">Automatic</option>
+              <option value="6">6 hours</option>
+              <option value="12">12 hours</option>
+              <option value="24">24 hours</option>
+              <option value="48">48 hours</option>
+              <option value="72">72 hours</option>
+            </select>
+          </label>
+          <label><span>ending <span class="hint">(optional)</span></span> <input type="datetime-local" id="bgend" step="3600"></label>
+        </div>
+        <p id="bgnote" class="hint" hidden></p>
         <p id="cutoffnote" class="hint"></p>
         <p id="finenote" class="hint" hidden></p>
         <p id="trend" class="hint" hidden></p>
@@ -137,8 +164,9 @@
       (<a href="https://aaronperry-dev.github.io">aaronperry-dev.github.io</a>).
       Reports from NWS products archived by the
       <a href="https://mesonet.agron.iastate.edu/wx/afos/list.phtml">Iowa Environmental Mesonet</a>.
-      Where a storm has no reports, precipitation comes from NOAA's MRMS Multi-Sensor QPE Pass 2, from the
+      Precipitation estimates are NOAA's MRMS Multi-Sensor QPE Pass 2, from the
       <a href="https://registry.opendata.aws/noaa-mrms-pds/">NOAA MRMS open data on AWS</a>.
+      Snowfall analyses are the <a href="https://www.nohrsc.noaa.gov/snowfall_v2/">NOHRSC National Snowfall Analysis</a>.
       Boundaries: NWS, US Census Bureau and Natural Earth. City names: GeoNames (CC BY 4.0).
       Elevation: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain Tiles</a>
       (U.S. 3DEP, SRTM and GMTED2010 courtesy of the U.S. Geological Survey; Canada data under the

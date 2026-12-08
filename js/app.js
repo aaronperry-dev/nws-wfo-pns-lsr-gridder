@@ -3,7 +3,8 @@ import { NOT_CONTIGUOUS, areaWindow, countyLines, inArea, maxDays, mergeBase, ne
 import { RAMPS, shade } from "./grid.js";
 import { crossValidate } from "./analysis.js";
 import { drawMap, mapBox, probe, stationsFor } from "./map.js";
-import { SOURCE as MRMS_NAME, accumulate, blockKm, domainOf, locator, period as mrmsPeriod, toReports } from "./mrms.js";
+import { HOUR, LATENCY, SOURCE as MRMS_NAME, accumulate, blockKm, domainOf, locator, matchPeriod, period as mrmsPeriod, reportsEnd, sampler as mrmsSampler, shareAt, toReports } from "./mrms.js";
+import { SOURCE as NSA_NAME, cellsIn, endTimes, sampler as nsaSampler, stampOf, timeOf, total as nsaTotal } from "./nsa.js";
 import { loadTerrain } from "./terrain.js";
 import { zoomControls, zoomOf } from "./viewport.js";
 import { ELEMENTS, GROUPS, TRACE, UNITS, combine, hasTotals, openingElement, partialReports, select, shownTime, showAmount, sourceGroup, toCsv, zonedToUtc, titleCase } from "./reports.js";
@@ -17,6 +18,7 @@ const SOURCE_TEXT = {
   pns: "NWS public information statements",
   lsr: "NWS local storm reports",
   mrms: "MRMS radar-gauge precipitation estimate",
+  nsa: NSA_NAME,
 };
 const $ = id => document.getElementById(id);
 
@@ -39,6 +41,7 @@ let scoring = 0;                 // timer for the accuracy line
 let showAll = false;             // the whole table, however long
 let valuesHidden = false;        // true when the page, not the user, switched values off
 let dotsHidden = false;          // the same for dots, which an MRMS map starts without
+let nsaIndex = null;             // which snowfall analyses the site holds
 
 function node(tag, text, className) {
   const e = document.createElement(tag);
@@ -110,6 +113,44 @@ function renderChoice() {
   }
 }
 
+/** Shows the choices that go with the kind of data asked for. */
+function renderSource(wanted) {
+  const nsa = $("source").value === "nsa";
+  for (const e of document.querySelectorAll(".nsaonly")) e.hidden = !nsa;
+  for (const id of ["start", "end", "morning"]) $(id).closest("label").hidden = nsa;
+  $("go").textContent = nsa ? "Get analysis" : "Get reports";
+  $("start").required = !nsa;
+  return nsa ? fillEnds(wanted) : Promise.resolve();
+}
+
+async function loadIndex() {
+  const response = await fetch("nsa/index.json", { cache: "no-cache" }).catch(() => null);
+  const index = response?.ok ? await response.json() : null;
+  if (!index?.grid) throw new Error("this site holds no snowfall analyses yet. Its build workflow copies them from NOHRSC");
+  return (nsaIndex = index);
+}
+
+const stamped = (ms, tz) => `${new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", timeZoneName: "short" }).format(ms)}`;
+
+const zoneOf = area => areaWindow(area, "2026-01-01", "2026-01-01", false).tz;
+
+/** The "Ending" menu: the times the site holds for this length of total, newest first. */
+async function fillEnds(wanted = $("nsaend").value) {
+  const menu = $("nsaend");
+  try {
+    if (!nsaIndex) await loadIndex();
+  } catch (error) {
+    menu.replaceChildren(new Option("None available", ""));
+    if ($("source").value === "nsa") say([[`No NOHRSC snowfall analysis: ${error.message}.`, "error"]]);
+    return;
+  }
+  const tz = zoneOf(chosenArea() || officesArea(catalog, ["GYX"]));
+  const ends = endTimes(nsaIndex, Number($("nsahours").value));
+  menu.replaceChildren(...ends.map(end => new Option(stamped(end, tz), stampOf(end))));
+  if (!ends.length) menu.append(new Option("None available", ""));
+  if (ends.some(end => stampOf(end) === wanted)) menu.value = wanted;
+}
+
 function addNeighbors() {
   const selected = [$("office").value, ...extra];
   const found = selected.flatMap(id => catalog.neighbors[id] || []).filter(id => !selected.includes(id));
@@ -127,6 +168,9 @@ function readForm() {
 
 function problem(query, area) {
   if (!area) return "Choose a forecast office or region.";
+  if (query.source === "nsa") {
+    return area.offices.some(o => NOT_CONTIGUOUS.has(o.id)) ? "The snowfall analysis copies cover the 48 contiguous states only." : null;
+  }
   if (!query.start) return "Enter the storm start date.";
   if (query.end < query.start) return "The end date is before the start date.";
   const days = (Date.parse(query.end) - Date.parse(query.start)) / 86400000 + 1;
@@ -171,12 +215,62 @@ async function loadMrms(area, query, base, signal, progress) {
     domain: domainOf(area), box: [west - margin, south - margin, east + margin, north + margin],
     km, from: span.from, to: span.to, signal, progress,
   });
-  let where;
-  if (area.states) {
-    const us = await loadFile("data/us.json");
-    where = locator({ states: Object.fromEntries([...area.states].filter(code => us.states[code]).map(code => [code, us.states[code]])) });
-  } else where = locator({ outline: base.area });
-  return { reports: toReports(total, where, area.id), late: span.late, km, total };
+  return { reports: toReports(total, await locatorFor(area, base), area.id), late: span.late, km, total };
+}
+
+/** Which places belong to a search: inside its states, or its offices' outlines. */
+async function locatorFor(area, base) {
+  if (!area.states) return locator({ outline: base.area });
+  const us = await loadFile("data/us.json");
+  return locator({ states: Object.fromEntries([...area.states].filter(code => us.states[code]).map(code => [code, us.states[code]])) });
+}
+
+/** The snowfall analysis on its own: no reports are fetched or mixed in. */
+async function searchNsa(query, area) {
+  running?.abort();
+  const controller = running = new AbortController();
+  $("go").disabled = true;
+  $("results").hidden = true;
+  data = null;
+  say([["Getting the NOHRSC snowfall analysis…"]]);
+  try {
+    await loadIndex();
+    const hours = Number($("nsahours").value);
+    await fillEnds();
+    const stamp = $("nsaend").value;
+    if (!stamp) throw new Error(`the site holds no ${hours} hour totals`);
+    const end = timeOf(stamp), tz = zoneOf(area);
+    history.replaceState(null, "", `?${new URLSearchParams({
+      ...(area.kind === "region" ? { region: area.id } : { office: area.offices.map(o => o.id).join(",") }),
+      source: "nsa", hours, at: stamp,
+    })}`);
+    const get = async name => {
+      const response = await fetch(`nsa/${name}`, { signal: controller.signal });
+      if (!response.ok) throw new Error(`the file ${name} is missing`);
+      return new Uint8Array(await response.arrayBuffer());
+    };
+    const [base, inches] = await Promise.all([loadBase(area), nsaTotal(nsaIndex, hours, end, get)]);
+    const cells = cellsIn(nsaIndex.grid, inches, area.bounds, await locatorFor(area, base));
+    if (controller !== running) return;
+    const office = { id: area.id, name: area.name, tz, bounds: area.bounds, wrap: area.wrap };
+    data = { query, area, office, base, window: { tz }, reports: [], products: null, mrms: null, combined: new Map(), scores: new Map(),
+             nsa: { hours, end, stamp, cells, at: nsaSampler(nsaIndex.grid, inches), key: `nsa ${hours} ${stamp} ${nsaIndex.updated}` } };
+    element = "snow";
+    rows = [];
+    excluded.clear();
+    zoom = null;
+    const label = area.kind === "region" ? area.name : `NWS ${area.name}${area.kind === "office" ? ` (${area.id})` : ""}`;
+    say([[`${label}: ${NSA_NAME}, ${hours} hours from ${stamped(end - hours * HOUR, tz)} to ${stamped(end, tz)}.`],
+         [`NOHRSC makes this analysis from precipitation estimates and observers' reports. None of this page's PNS or LSR reports are added to it. `
+          + `This site's copies were last refreshed ${stamped(Date.parse(nsaIndex.updated), tz)}.`],
+         ...(cells.length ? [] : [["The analysis has no values inside this area.", "error"]])]);
+    $("results").hidden = false;
+    render();
+  } catch (error) {
+    if (controller === running) say([[`No NOHRSC snowfall analysis: ${error.message}.`, "error"]]);
+  } finally {
+    if (controller === running) $("go").disabled = false;
+  }
 }
 
 async function search() {
@@ -184,6 +278,7 @@ async function search() {
   const area = chosenArea();
   const wrong = problem(query, area);
   if (wrong) return say([[wrong, "error"]]);
+  if (query.source === "nsa") return searchNsa(query, area);
   running?.abort();
   const controller = running = new AbortController();
   $("go").disabled = true;
@@ -275,6 +370,7 @@ async function search() {
     zoom = null;
     showAll = false;
     $("cutoff").value = "";
+    $("bgend").value = "";
     element = openingElement(reports, window_.from, window_.to);
 
     // thousands of numbers hide the map, so start large searches without them
@@ -310,8 +406,117 @@ async function search() {
 
 // ------------------------------------------------------------ showing results
 
+function peakCell() {
+  return data.nsa.cells.reduce((a, c) => (!a || c.value > a.value ? c : a), null);
+}
+
+function renderNsaMap() {
+  $("tip").hidden = true;
+  $("map").hidden = false;
+  $("zoombar").hidden = false;
+  const { office, base, area, nsa } = data, top = peakCell();
+  view = drawMap($("map"), {
+    office, base, points: [], excluded: new Set(), ramp: "snow",
+    surface: { at: nsa.at, key: nsa.key },
+    title: `${area.title}: NOHRSC Snowfall Analysis (Inches)`,
+    period: `${nsa.hours} Hours Ending ${stamped(nsa.end, office.tz)}`,
+    sourceLine: `${NSA_NAME}, NOAA`,
+    count: top ? `Peak ${top.value.toFixed(1)} in` : "",
+    extent: "area", shading: $("shading").checked, clip: $("clip").checked, dots: false, values: false,
+    zoom, noData: "No Analysis", unit: UNITS.in.title,
+  });
+  zoom = zoomOf(view.f, view.window);
+  controls.drawn();
+}
+
+function renderNsa() {
+  $("results").classList.remove("no-map");
+  $("restore").hidden = true;
+  renderNsaMap();
+  const { cells } = data.nsa, top = peakCell();
+  const stat = (term, value, detail) => {
+    const box = node("div"), dd = node("dd", value);
+    if (detail) dd.append(node("small", detail));
+    box.append(node("dt", term), dd);
+    return box;
+  };
+  const share = cells.length ? cells.filter(c => c.value >= 0.1).length / cells.length : 0;
+  $("stats").replaceChildren(
+    stat("Highest", top ? `${top.value.toFixed(1)} in` : "—", top ? `at ${top.lat.toFixed(2)}, ${top.lon.toFixed(2)}` : ""),
+    stat("Area average", cells.length ? `${(cells.reduce((s, c) => s + c.value, 0) / cells.length).toFixed(1)} in` : "—"),
+    stat("Area with snow", `${Math.round(100 * share)}%`, "0.1 in or more"),
+  );
+  $("png").disabled = $("csv").disabled = !cells.length;
+  $("clip").disabled = !$("shading").checked;
+  $("map").setAttribute("aria-label", `Map of the ${data.nsa.hours} hour snowfall analysis for ${data.area.name}`);
+}
+
+// ------------------------------------------------------------ MRMS under rainfall reports
+
+const backgroundApplies = () => element === "precip" && !isMrms() && !data.nsa;
+
+/**
+ * MRMS for the rainfall map, or null while it is off, loading or unavailable. Loading starts
+ * here and draws the page again when the files arrive.
+ */
+function backgroundFor() {
+  if (!backgroundApplies() || !$("background").checked || !used().length) return null;
+  const reports = used(), choice = $("bghours").value;
+  const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d)/.exec($("bgend").value);
+  const asked = m ? zonedToUtc(+m[1], +m[2], +m[3], +m[4], 0, data.office.tz) : reportsEnd(reports);
+  const end = Math.min(asked, Math.floor((Date.now() - LATENCY) / HOUR) * HOUR);
+  const box = mapBox(data.office, rows, "area").map((v, i) => Math.round((v + (i < 2 ? -0.5 : 0.5)) * 10) / 10);
+  const key = JSON.stringify([box, end, choice, choice === "auto" ? [reports.length, reports.reduce((s, r) => s + r.value, 0).toFixed(2)] : ""]);
+  if (data.bg?.key === key) return data.bg.value;
+  if (data.bgLoading === key) return null;
+  data.bgLoading = key;
+  const mine = data, signal = running?.signal;
+  const load = async hours => {
+    const span = mrmsPeriod(end - hours * HOUR, end);
+    if (span.error) throw new Error(span.error);
+    const total = await accumulate({ domain: domainOf(mine.area), box, km: blockKm(mine.area.bounds), from: span.from, to: span.to, signal });
+    return { at: mrmsSampler(total), hours, from: span.from, to: span.to, missing: total.missing.length };
+  };
+  const found = choice === "auto" ? matchPeriod(reports, load)
+    : load(Number(choice)).then(got => ({ ...got, share: shareAt(reports, got.at) }));
+  found.then(value => ({ value: { ...value, key } }), error => ({ value: null, error: error.message })).then(result => {
+    if (data !== mine || mine.bgLoading !== key) return;
+    mine.bgLoading = null;
+    mine.bg = { key, ...result };
+    render();
+  });
+  return null;
+}
+
+function renderBackground(background) {
+  const applies = backgroundApplies(), on = applies && $("background").checked;
+  $("bgbox").hidden = !applies;
+  $("bghours").disabled = $("bgend").disabled = !on;
+  $("terrain").disabled = on;
+  const line = $("bgnote");
+  line.hidden = !on;
+  line.className = "hint";
+  if (!on) return;
+  if (!background) {
+    if (data.bg?.error && !data.bgLoading) {
+      line.className = "warn";
+      line.textContent = `No MRMS background: ${data.bg.error}`;
+    } else line.textContent = "Getting MRMS files…";
+    return;
+  }
+  const { from, to, hours, share, missing } = background, tz = data.office.tz;
+  const far = share < 0.8 || share > 1.25;
+  line.textContent = `MRMS ${hours} hour total, ${when(from, tz)} to ${when(to, tz, true)}`
+    + `${$("bghours").value === "auto" ? " (picked from the report totals)" : ""}. At the report sites it holds ${Math.round(100 * share)}% of the reported total.`
+    + (missing ? ` MRMS lacks ${missing} of these hours.` : "")
+    + (far ? " That is far from the reports: try another period or ending time." : "");
+  if (far || missing) line.className = "warn";
+}
+
 function render() {
   if (!data) return;
+  $("results").classList.toggle("nsa", Boolean(data.nsa));
+  if (data.nsa) return renderNsa();
   // thousands of analysis blocks drawn as dots would only hide the shading they make
   if (isMrms() && $("dots").checked) { $("dots").checked = false; dotsHidden = true; }
   else if (!isMrms() && dotsHidden) { $("dots").checked = true; dotsHidden = false; }
@@ -427,6 +632,7 @@ function terrainFor() {
 }
 
 function renderMap() {
+  if (data.nsa) return renderNsaMap();
   $("tip").hidden = true;
   $("map").hidden = !element;
   $("zoombar").hidden = !element;
@@ -434,7 +640,9 @@ function renderMap() {
   const { office, base, query } = data;
   const { label, ramp, heading } = ELEMENTS[element];
   const dates = query.start === query.end ? day(query.start) : `${day(query.start)} to ${day(query.end)}`;
-  const ground = terrainFor();
+  const background = backgroundFor();
+  renderBackground(background);
+  const ground = backgroundApplies() && $("background").checked ? null : terrainFor();
   const screened = $("complete").checked;
   const after = isMrms() ? ", Liquid Equivalent"
     : screened && cutoff() !== null ? `, Reports After ${when(cutoff(), office.tz)}`
@@ -443,14 +651,17 @@ function renderMap() {
   const method = methodUsed();
   view = drawMap($("map"), {
     office, base, points: rows, excluded: leftOut(), ramp,
-    title: `${data.area.title}: ${isMrms() ? "MRMS Precipitation Estimate" : `${heading || titleCase(label)} Reports`} (${UNITS[unitOf()].title})`,
+    title: `${data.area.title}: ${isMrms() ? "MRMS Precipitation Estimate" : `${heading || titleCase(label)} Reports${background ? " on MRMS" : ""}`} (${UNITS[unitOf()].title})`,
     period: `Storm of ${dates}${after}`,
-    sourceLine: isMrms() ? `${MRMS_NAME} via NOAA on AWS` : `Reports: ${SOURCE_TEXT[query.source]} via IEM`,
+    sourceLine: isMrms() ? `${MRMS_NAME} via NOAA on AWS`
+      : background ? "Reports via IEM · MRMS Pass 2 via NOAA on AWS" : `Reports: ${SOURCE_TEXT[query.source]} via IEM`,
+    background: background && { at: background.at, key: background.key },
     extent: $("extent").value, smooth: $("smooth").value,
     shading: $("shading").checked, keep: $("keep").checked, dots: $("dots").checked, values: $("values").checked, clip: $("clip").checked,
-    method, terrain: ground, fine: $("fine").checked, zoom, noData: isMrms() ? "No MRMS Analysis Nearby" : undefined,
+    method, terrain: ground, fine: $("fine").checked, zoom, noData: isMrms() || background ? "No MRMS Analysis Nearby" : undefined,
     unit: UNITS[unitOf()].title,
-    note: method === "kriging" ? "Kriging" : method === "natural" ? "Natural Neighbor" : `Barnes, ${$("smooth").value}`,
+    note: (method === "kriging" ? "Kriging" : method === "natural" ? "Natural Neighbor" : `Barnes, ${$("smooth").value}`)
+      + (background ? ` · MRMS ${background.hours} h` : ""),
   });
   zoom = zoomOf(view.f, view.window);
   controls.drawn();
@@ -469,7 +680,7 @@ function renderFine() {
 
 function renderTrend(ground) {
   const line = $("trend"), trend = view?.trend;
-  line.hidden = !$("terrain").checked;
+  line.hidden = !$("terrain").checked || $("terrain").disabled;
   line.className = "hint";
   if (line.hidden) return;
   if (!ground) { line.textContent = "Loading elevation data…"; return; }
@@ -509,14 +720,16 @@ function officeTrends(offices, cell) {
 /** Predict each late report from the others, under the current settings. */
 function renderAccuracy() {
   const line = $("accuracy"), at = element && $("complete").checked ? cutoff() : null;
-  const ground = $("terrain").checked ? terrainFor() : null;
-  if (!element || ($("terrain").checked && !ground)) { line.textContent = ""; return; }
+  const background = element && backgroundFor();
+  const wantsGround = $("terrain").checked && !$("terrain").disabled;
+  const ground = wantsGround ? terrainFor() : null;
+  if (!element || (wantsGround && !ground)) { line.textContent = ""; return; }
   // late reports are the ones that can be trusted as storm totals; a peak wind can come at any time
   const times = rows.map(r => r.last).sort((a, b) => a - b);
   const total = ELEMENTS[element].total;
   const since = at ?? (total ? times[times.length >> 1] : -Infinity);
-  const train = used();
-  const stations = stationsFor(data.office, rows, $("extent").value, train, ground);
+  const train = background ? used().filter(r => !Number.isNaN(background.at(r.lat, r.lon))) : used();
+  const stations = stationsFor(data.office, rows, $("extent").value, train, ground, background);
   const late = train.flatMap((r, i) => (r.last >= since ? [i] : []));
   // an even sample is enough to score very large searches
   const every = Math.max(1, Math.ceil(late.length / ACCURACY_SAMPLE));
@@ -524,10 +737,14 @@ function renderAccuracy() {
   const settings = { method: methodUsed(), smooth: $("smooth").value, terrain: Boolean(ground) };
   const key = JSON.stringify([element, settings, ground && $("extent").value, since, train.map(r => r.key + r.value)]);
   const score = remember(data.scores, key, () => crossValidate(stations, targets, settings));
-  line.textContent = score
-    ? `Average miss with these settings: ${score.mae.toFixed(ELEMENTS[element].places >= 2 ? 2 : 1)} ${unitOf()} `
-      + `(${score.n} ${isMrms() ? "MRMS blocks" : `reports${at === null ? (total ? " from the later half of the storm" : "") : ` from after ${when(at, data.office.tz)}`}`}, `
+  const under = background && remember(data.scores, key + background.key,
+    () => crossValidate(stations, targets, { ...settings, background: true }));
+  const shown = under || score, places = ELEMENTS[element].places >= 2 ? 2 : 1;
+  line.textContent = shown
+    ? `Average miss with these settings: ${shown.mae.toFixed(places)} ${unitOf()} `
+      + `(${shown.n} ${isMrms() ? "MRMS blocks" : `reports${at === null ? (total ? " from the later half of the storm" : "") : ` from after ${when(at, data.office.tz)}`}`}, `
       + `each predicted from the others${$("keep").checked ? ", before reported amounts are restored" : ""}).`
+      + (under && score ? ` Without the MRMS background: ${score.mae.toFixed(places)} ${unitOf()}.` : "")
     : "Too few reports to score these settings.";
 }
 
@@ -639,6 +856,7 @@ const samePixel = others => (others.length
   : "");
 
 function describe(at) {
+  if (data.nsa) return at.estimate !== null && $("shading").checked ? `Analysis here: ${at.estimate.toFixed(1)} in` : "";
   if (at.best) {
     const p = at.best.p;
     if (p.kind === "MRMS") {
@@ -706,7 +924,12 @@ function save(blob, name) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
-const fileStem = () => `${data.office.id}_${isMrms() ? "mrms_" : ""}${element}_${data.query.start}_${data.query.end}`;
+const fileStem = () => (data.nsa ? `${data.office.id}_nsa_snow_${data.nsa.hours}h_${data.nsa.stamp}`
+  : `${data.office.id}_${isMrms() ? "mrms_" : ""}${element}_${data.query.start}_${data.query.end}`);
+
+const csvText = () => (data.nsa
+  ? ["latitude,longitude,snowfall_in", ...data.nsa.cells.map(c => `${c.lat},${c.lon},${c.value.toFixed(1)}`)].join("\n") + "\n"
+  : toCsv(used(), data.office.tz, unitOf()));
 
 // ------------------------------------------------------------ start
 
@@ -722,6 +945,17 @@ function applyUrl() {
   for (const id of ["start", "end"]) if (/^\d{4}-\d\d-\d\d$/.test(q.get(id) || "")) $(id).value = q.get(id);
   if (Object.hasOwn(SOURCE_TEXT, q.get("source") || "")) $("source").value = q.get("source");
   if (q.has("morning")) $("morning").checked = q.get("morning") !== "0";
+  if ([...$("nsahours").options].some(o => o.value === q.get("hours"))) $("nsahours").value = q.get("hours");
+  const stamp = /^\d{10}$/.test(q.get("at") || "") ? q.get("at") : undefined;
+  const filled = renderSource(stamp);
+  if ($("source").value === "nsa") {
+    // a link to a time the site no longer holds must not quietly show a different one
+    if (stamp) filled.then(() => {
+      if ($("nsaend").value === stamp) search();
+      else if (nsaIndex) say([["This site no longer holds the snowfall analysis in that link. Choose another ending time.", "error"]]);
+    });
+    return false;
+  }
   return Boolean($("start").value);
 }
 
@@ -749,9 +983,12 @@ async function start() {
     $("end").value = "2026-02-23";
     $("source").value = "both";
     $("morning").checked = true;
+    renderSource();
     search();
   };
-  $("office").onchange = () => { extra = []; renderChoice(); };
+  $("office").onchange = () => { extra = []; renderChoice(); renderSource(); };
+  $("source").onchange = () => renderSource();
+  $("nsahours").onchange = () => fillEnds();
   $("add").onchange = () => { if ($("add").value) extra.push($("add").value); renderChoice(); };
   $("neighbors").onclick = addNeighbors;
   $("alone").onclick = () => { extra = []; renderChoice(); };
@@ -760,7 +997,7 @@ async function start() {
     show: next => { zoom = next; renderMap(); },
     zoomIn: $("zoomin"), zoomOut: $("zoomout"), reset: $("zoomreset"),
   });
-  for (const id of ["extent", "smooth", "shading", "clip", "keep", "complete", "method", "terrain", "fine"]) {
+  for (const id of ["extent", "smooth", "shading", "clip", "keep", "complete", "method", "terrain", "fine", "background", "bghours", "bgend"]) {
     $(id).onchange = render;
   }
   $("extent").onchange = () => { zoom = null; render(); };      // a different full map
@@ -773,8 +1010,7 @@ async function start() {
     controls.commit();                     // never save a map that is still being moved
     $("map").toBlob(blob => save(blob, `${fileStem()}.png`));
   };
-  $("csv").onclick = () => save(new Blob([toCsv(used(), data.office.tz, unitOf())],
-                                         { type: "text/csv" }), `${fileStem()}.csv`);
+  $("csv").onclick = () => save(new Blob([csvText()], { type: "text/csv" }), `${fileStem()}.csv`);
   $("map").addEventListener("pointermove", hover);
   $("map").addEventListener("pointerleave", e => { if (e.pointerType !== "touch") $("tip").hidden = true; });
   $("map").addEventListener("click", click);

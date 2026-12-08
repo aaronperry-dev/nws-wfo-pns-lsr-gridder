@@ -1,0 +1,24 @@
+
+245 
+NOUS41 KBOX 071852
+PNSBOX
+CTZ002>004-MAZ002>024-026-RIZ001>008-080652-
+
+Public Information Statement
+National Weather Service Boston/Norton MA
+152 PM EST Mon Dec 7 2026
+
+...HIGHEST WIND REPORTS...
+
+Location                     Speed     Time/Date       Provider            
+
+&&
+
+**METADATA**
+12/07/2026, 0119 PM, CT, Windham, Willimantic, Windham Airport, , , 41.74194, -72.18361, PKGUST, 41, mph, ASOS/AWOS, Peak Wind Gust,
+12/07/2026, 0116 PM, MA, Middlesex, Harvard Bridge, , , 42.35475, -71.09131, PKGUST, 45, mph, WeatherFlow, Peak Wind Gust,
+12/07/2026, 0131 PM, MA, Middlesex, Harvard Bridge, , , 42.35475, -71.09131, PKGUST, 48, mph, WeatherFlow, Peak Wind Gust,
+12/07/2026, 0115 PM, MA, Middlesex, FW4323 Watertown, , , 42.371, -71.1995, PKGUST, 58, mph, APRSWXNET/CWOP, Peak Wind Gust,
+12/07/2026, 1217 PM, MA, Worcester, , , , 42.553847222, -71.759175, PKGUST, 56, mph, ASOS/AWOS, Peak Wind Gust,
+
+$$

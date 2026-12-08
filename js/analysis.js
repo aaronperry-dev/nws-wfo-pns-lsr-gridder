@@ -9,6 +9,7 @@ const KRIGE_REACH = 40;                // km from a report that kriged shading m
 // reports much more closely than all of it, with almost no change in leave-one-out error.
 const KRIGE_NOISE = 0.5;
 const VARIOGRAM_SAMPLE = 3000;
+const NATURAL_REACH = 40;              // km from a report that natural neighbour shading may extend
 // A Barnes estimate stays within the range of the reports this close (km), or of the nearest few.
 const LIMIT_KM = 30, LIMIT_NEAREST = 4;
 // How far (km) one office's elevation effect carries into the next, and the spacing of the
@@ -363,6 +364,84 @@ function between(field, nx, ny, u, v) {
   return total > 1e-6 ? sum / total : NaN;
 }
 
+// ------------------------------------------------------------ natural neighbour
+// Sibson's interpolation, worked out on the grid's own cells. It passes through every report and
+// blends only the reports that surround a place, so nothing is averaged away as noise. That suits
+// peak wind, where neighbouring stations really do differ by 10 or 20 mph.
+
+/** Stations sharing a cell become one, with the middle value, so that neither is lost to the other. */
+function onePerCell(stations, values, cell) {
+  const cells = new Map();
+  stations.forEach((s, i) => {
+    const key = `${Math.floor(s.x / cell)},${Math.floor(s.y / cell)}`;
+    if (!cells.has(key)) cells.set(key, { x: (Math.floor(s.x / cell) + 0.5) * cell,
+                                          y: (Math.floor(s.y / cell) + 0.5) * cell, list: [] });
+    cells.get(key).list.push(values[i]);
+  });
+  return [...cells.values()].map(({ x, y, list }) => ({ x, y, v: middle(list) }));
+}
+
+/**
+ * Each cell hands the value of its nearest station to every cell closer to it than that station
+ * is; a cell's estimate is the mean of what it was handed. NaN away from all reports.
+ */
+function naturalGrid(stations, value, { nx, ny, cell }) {
+  const sites = onePerCell(stations, stations.map(value), cell), find = neighbourFinder(sites);
+  // cells beyond the grid's edge take part too, so that the edges are not one-sided
+  const most = Math.ceil(NATURAL_REACH / cell);
+  const sum = new Float64Array(nx * ny), count = new Uint32Array(nx * ny), covered = new Uint8Array(nx * ny);
+  for (const s of sites) {
+    const ci = Math.floor(s.x / cell), cj = Math.floor(s.y / cell);
+    for (let j = Math.max(0, cj - most); j <= Math.min(ny - 1, cj + most); j++) {
+      for (let i = Math.max(0, ci - most); i <= Math.min(nx - 1, ci + most); i++) {
+        if ((i - ci) ** 2 + (j - cj) ** 2 <= most * most) covered[j * nx + i] = 1;
+      }
+    }
+  }
+  const edge = Math.ceil(most / 2);
+  for (let j = -edge; j < ny + edge; j++) {
+    for (let i = -edge; i < nx + edge; i++) {
+      const [[d, at]] = find((i + 0.5) * cell, (j + 0.5) * cell, 1);
+      if (d > 2 * NATURAL_REACH) continue;
+      const r = Math.min(d / cell, most), v = sites[at].v;
+      for (let b = Math.max(0, Math.ceil(j - r)); b <= Math.min(ny - 1, Math.floor(j + r)); b++) {
+        const half = Math.sqrt(r * r - (b - j) ** 2);
+        for (let a = Math.max(0, Math.ceil(i - half)); a <= Math.min(nx - 1, Math.floor(i + half)); a++) {
+          sum[b * nx + a] += v;
+          count[b * nx + a]++;
+        }
+      }
+    }
+  }
+  const grid = new Float32Array(nx * ny).fill(NaN);
+  for (let k = 0; k < grid.length; k++) if (covered[k] && count[k]) grid[k] = sum[k] / count[k];
+  return grid;
+}
+
+/**
+ * The same estimate at each target station's place from all the others: the mean over the cells
+ * that would be nearer to the target than to any other station.
+ */
+function naturalWithout(stations, targets, values, cell) {
+  const find = neighbourFinder(stations), most = Math.ceil(NATURAL_REACH / cell);
+  return targets.map(t => {
+    const { x, y } = stations[t], seen = new Set(["0,0"]), queue = [[0, 0]];
+    let sum = 0, n = 0;
+    while (queue.length) {
+      const [i, j] = queue.pop();
+      const [[d, at]] = find(x + i * cell, y + j * cell, 1, t);
+      if (distance(i, j) * cell > d) continue;
+      sum += values[at];
+      n++;
+      for (const [a, b] of [[i + 1, j], [i - 1, j], [i, j + 1], [i, j - 1]]) {
+        const key = `${a},${b}`;
+        if (!seen.has(key) && a * a + b * b <= most * most) { seen.add(key); queue.push([a, b]); }
+      }
+    }
+    return n ? sum / n : null;
+  });
+}
+
 // ------------------------------------------------------------ keeping reported amounts
 
 // A correction reaches this far (km) from a report, or 2.5 grid cells on coarser maps. Tested on
@@ -451,7 +530,7 @@ function limiter(stations, values) {
 // ------------------------------------------------------------ the map's field
 
 /**
- * options: {wide, tall (km), method: "barnes"|"kriging", smooth, terrain: bool,
+ * options: {wide, tall (km), method: "barnes"|"kriging"|"natural", smooth, terrain: bool,
  *           fine: bool, elevation(x, y) -> metres (needed with terrain)}.
  * Returns {grid, sd, nx, ny, cell, trend, offices, applied, kept}. The terrain effect is applied
  * only where it can be told apart from zero: `trend` is the fit for a single office's reports
@@ -465,7 +544,7 @@ export function buildField(stations, options) {
   const { wide, tall, method, smooth, terrain, fine, keep, elevation, ground = "" } = options;
   // `ground` names the elevation data in use; without a name an elevation field is not kept
   if (terrain && elevation && !ground) return computeField(stations, options);
-  const key = JSON.stringify([wide, tall, method, method === "kriging" ? "" : smooth, Boolean(terrain && elevation),
+  const key = JSON.stringify([wide, tall, method, method === "barnes" ? smooth : "", Boolean(terrain && elevation),
                               fine, Boolean(keep), ground, stations.map(s => [s.x, s.y, s.v, s.z, s.g])]);
   const found = fields.get(key);
   fields.delete(key);
@@ -485,7 +564,9 @@ function computeField(stations, options) {
   const fits = { trend: terrain?.trend ?? null, offices: terrain?.offices ?? null, applied: Boolean(lift) };
 
   let grid, sd = null;
-  if (method === "kriging") {
+  if (method === "natural") {
+    grid = naturalGrid(stations, value, base);
+  } else if (method === "kriging") {
     ({ grid, sd } = krigeGrid(stations, value, krigingModel(stations, value), base));
   } else {
     const [length, radius] = SMOOTH[smooth];
@@ -581,7 +662,10 @@ export function crossValidate(stations, targets, { method, smooth, terrain }) {
     if (fit?.reliable) list.forEach((i, at) => { own[i] = { fit, at }; });
   }
   let fromFlat, fromZ;
-  if (method === "kriging") {
+  if (method === "natural") {
+    fromFlat = naturalWithout(stations, targets, flat, 1.5);
+    fromZ = lift ? naturalWithout(stations, targets, z, 1.5) : fromFlat.map(() => 0);
+  } else if (method === "kriging") {
     const model = krigingModel(stations.map((s, i) => ({ x: s.x, y: s.y, v: flat[i] })));
     const find = neighbourFinder(stations);
     fromFlat = []; fromZ = [];
@@ -597,7 +681,7 @@ export function crossValidate(stations, targets, { method, smooth, terrain }) {
     fromZ = lift ? barnesWithout(stations, targets, z, length, reach) : fromFlat.map(() => 0);
   }
   // the same limit as on the map, on values with the terrain effect taken out
-  const limit = method === "kriging" ? null : limiter(stations, flat);
+  const limit = method === "barnes" ? limiter(stations, flat) : null;
   let total = 0, n = 0;
   targets.forEach((t, i) => {
     if (fromFlat[i] === null) return;

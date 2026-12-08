@@ -69,6 +69,8 @@ const day = iso => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "s
 const unitOf = (name = element) => ELEMENTS[name]?.unit ?? "in";
 /** Whether the map shown is the MRMS estimate: it stands in for precipitation reports, and for nothing else. */
 const isMrms = () => Boolean(data?.mrms) && element === "precip";
+// Wind differs sharply between neighbouring stations, and kriging averages that away.
+const methodUsed = () => ($("method").value !== "auto" ? $("method").value : unitOf() === "mph" ? "natural" : "kriging");
 const amountText = v => (v > 0 && v <= TRACE ? "trace" : `${showAmount(v)} ${unitOf()}`);
 
 // ------------------------------------------------------------ choosing the area
@@ -352,7 +354,7 @@ function render() {
   $("restore").hidden = !out;
   $("restore").textContent = `Restore ${out} left out`;
   $("png").disabled = $("csv").disabled = !used().length;
-  $("smooth").disabled = $("method").value === "kriging";
+  $("smooth").disabled = methodUsed() !== "barnes";
   $("clip").disabled = !$("shading").checked;
   $("map").setAttribute("aria-label", `Map of ${rows.length} reports for ${data.area.name}`);
 }
@@ -438,7 +440,7 @@ function renderMap() {
     : screened && cutoff() !== null ? `, Reports After ${when(cutoff(), office.tz)}`
     : screened && rows.some(r => r.early) ? ", Partial Reports Screened Out"
     : query.morning ? ", Through Noon the Next Day" : "";
-  const method = $("method").value;
+  const method = methodUsed();
   view = drawMap($("map"), {
     office, base, points: rows, excluded: leftOut(), ramp,
     title: `${data.area.title}: ${isMrms() ? "MRMS Precipitation Estimate" : `${heading || titleCase(label)} Reports`} (${UNITS[unitOf()].title})`,
@@ -448,7 +450,7 @@ function renderMap() {
     shading: $("shading").checked, keep: $("keep").checked, dots: $("dots").checked, values: $("values").checked, clip: $("clip").checked,
     method, terrain: ground, fine: $("fine").checked, zoom, noData: isMrms() ? "No MRMS Analysis Nearby" : undefined,
     unit: UNITS[unitOf()].title,
-    note: method === "kriging" ? "Kriging" : `Barnes, ${$("smooth").value}`,
+    note: method === "kriging" ? "Kriging" : method === "natural" ? "Natural Neighbor" : `Barnes, ${$("smooth").value}`,
   });
   zoom = zoomOf(view.f, view.window);
   controls.drawn();
@@ -519,7 +521,7 @@ function renderAccuracy() {
   // an even sample is enough to score very large searches
   const every = Math.max(1, Math.ceil(late.length / ACCURACY_SAMPLE));
   const targets = late.filter((_, i) => i % every === 0);
-  const settings = { method: $("method").value, smooth: $("smooth").value, terrain: Boolean(ground) };
+  const settings = { method: methodUsed(), smooth: $("smooth").value, terrain: Boolean(ground) };
   const key = JSON.stringify([element, settings, ground && $("extent").value, since, train.map(r => r.key + r.value)]);
   const score = remember(data.scores, key, () => crossValidate(stations, targets, settings));
   line.textContent = score

@@ -110,9 +110,9 @@ CSV and PNG). Both use the colors and whole-mph steps of the NWS Portland/Gray w
   moves such stations out of "Other / not given" for rain and snow.
 - **Reading the map.** Reports are mostly of strong wind, which is what gets written up, so the
   shading between them is an estimate and the quiet places are not necessarily calm. Gusts at
-  exposed summits and the coast are point values and can spread a long way under kriging: check
+  exposed summits and the coast are point values and can spread a long way into places with no station: check
   **Average miss**, and try Terrain adjustment, which for wind is mph per 100 m and is applied
-  only where it can be told apart from zero. For the Dec 23-24 2022 storm it lowered GYX's average
+  only where it can be told apart from zero. Under kriging, for the Dec 23-24 2022 storm it lowered GYX's average
   miss from 8.0 to 6.3 mph (+6.3 mph per 100 m, driven by Mount Washington's 151 mph) and was
   correctly left off for BOX, where the fit was not distinguishable from zero.
 
@@ -196,8 +196,15 @@ partial are drawn as diamonds.
   least 3 locations within 30 km, observed 3 or more hours later, have a median at least 2 in
   higher and it is under 75% of that median. It stays on the map as a diamond. Fill in
   **Snow ended** to leave out everything observed before that time instead.
-- **Method:** ordinary kriging (default), with smoothing fitted to the storm's reports, or
-  two-pass Barnes (Local, Standard or Broad). Kriging smooths away half of the fitted
+- **Method:** *Automatic* (default) uses natural neighbor for wind gust and wind speed and kriging
+  for everything else. **Natural neighbor** passes through every report and blends only the reports
+  surrounding a place, so a 62 mph station among 40s keeps its own area of higher wind. It does not
+  extend shading more than 40 km from a report. **Ordinary kriging** has smoothing fitted to the
+  storm's reports; for gusts, where nearby stations can differ by 10 to 20 mph, it averaged most of
+  that away. On the BOX gusts of 7 December 2026 (118 locations), kriging's shading matched the
+  color of 28% of stations with Keep reported amounts off, natural neighbor's 94%. The price is a
+  larger Average miss at left-out stations, 7.1 against 6.1 mph. Two-pass Barnes (Local, Standard
+  or Broad) is also available. Kriging smooths away half of the fitted
   report-to-report noise. Barnes is held within the range of the reports within 30 km (or the
   nearest 4). With kriging, hovering also shows one standard deviation of the estimate.
 - **Terrain adjustment** (off by default) fits inches (mph for wind) per 100 m of elevation, together with a
@@ -326,7 +333,7 @@ node --test        # Node 20.3 or newer; no packages to install
 | `js/archive.js` | archive requests, their queue and cache |
 | `js/areas.js` | offices, regions and storm windows |
 | `js/grid.js` | color scales and Barnes gridding |
-| `js/analysis.js` | kriging, terrain adjustment and the accuracy score |
+| `js/analysis.js` | kriging, natural neighbor, terrain adjustment and the accuracy score |
 | `js/terrain.js` | elevation tiles |
 | `js/map.js` | canvas map |
 | `js/viewport.js` | zooming and panning |

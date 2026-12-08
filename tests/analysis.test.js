@@ -212,3 +212,26 @@ test("storm reports carry the office that sent them", () => {
   const [report] = parseLsr({ features: [{ properties, geometry: { coordinates: [-70.9, 44] } }] });
   assert.equal(report.office, "GYX");
 });
+
+test("natural neighbour passes through reports and does not average away an outlier", () => {
+  // one windy station among calmer ones 12 km apart
+  const stations = [];
+  for (let y = 40; y <= 160; y += 12) {
+    for (let x = 40; x <= 160; x += 12) stations.push({ x, y, v: x === 100 && y === 100 ? 62 : 42, z: 0 });
+  }
+  const { grid, nx, cell } = buildField(stations, { ...area, method: "natural" });
+  const at = (x, y) => grid[Math.floor(y / cell) * nx + Math.floor(x / cell)];
+  assert.ok(at(100, 100) > 60, `at the station ${at(100, 100)}`);
+  assert.ok(at(103, 100) > 50 && at(103, 100) < 60, `a quarter of the way to the next ${at(103, 100)}`);
+  assert.ok(Math.abs(at(130, 130) - 42) < 0.5, `away from it ${at(130, 130)}`);
+  assert.ok(Math.max(...finite(grid)) <= 62 + 1e-4 && Math.min(...finite(grid)) >= 42 - 1e-4);
+});
+
+test("natural neighbour reproduces a uniform field and is scored without the target", () => {
+  const stations = scatter(80, () => 6);
+  const { grid } = buildField(stations, { ...area, method: "natural" });
+  assert.ok(finite(grid).length > 1000);
+  for (const v of finite(grid)) assert.ok(Math.abs(v - 6) < 1e-3, `${v}`);
+  const odd = stations.map((s, i) => ({ ...s, v: i === 0 ? 16 : 6 }));
+  assert.ok(Math.abs(crossValidate(odd, [0], { method: "natural" }).mae - 10) < 1e-6);
+});

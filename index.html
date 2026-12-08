@@ -87,6 +87,8 @@
           <label><span><span id="cutofflabel">Snow ended</span> <span class="hint">(optional)</span></span> <input type="datetime-local" id="cutoff"></label>
           <label>Method
             <select id="method">
+              <option value="auto">Automatic (natural neighbor for wind, else kriging)</option>
+              <option value="natural">Natural neighbor (follows each report)</option>
               <option value="kriging">Kriging (smoothing set from the data)</option>
               <option value="barnes">Barnes (uses Smoothing)</option>
             </select>

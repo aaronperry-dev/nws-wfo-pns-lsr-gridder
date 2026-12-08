@@ -449,6 +449,24 @@ export function partialReports(rows) {
   return found;
 }
 
+// Rain totals read hours apart are not the same measurement while it is still raining.
+const MIXED = { hours: 4, share: 0.1, least: 5 };
+
+/**
+ * Locations whose total was read well before that of another sizeable group, or null. `from` is
+ * the typical (median) early reading, `until` the latest early one, and `to` the time by which
+ * nine locations in ten had been read.
+ */
+export function earlyReadings(rows) {
+  const times = rows.map(r => r.last).sort((a, b) => a - b);
+  if (!times.length) return null;
+  const to = times[Math.floor(0.9 * (times.length - 1))];
+  const early = rows.filter(r => r.last <= to - MIXED.hours * 3600000);
+  if (early.length < Math.max(MIXED.least, MIXED.share * rows.length)) return null;
+  const sorted = early.map(r => r.last).sort((a, b) => a - b);
+  return { early, from: sorted[sorted.length >> 1], until: sorted[sorted.length - 1], to };
+}
+
 /** Reports of one element inside the window, from the chosen kinds and observer groups. */
 export function select(reports, { element, from, to, groups }) {
   return reports.filter(r => r.element === element && r.time >= from && r.time < to

@@ -146,3 +146,15 @@ test("metadata rows without a leading colon are read", () => {
   assert.equal(Math.max(...reports.map(r => r.value)), 58);
   assert.ok(reports.some(r => r.value === 56 && r.name === "Worcester County"));
 });
+
+test("rain totals read hours apart are noticed, a few stragglers are not", async () => {
+  const { earlyReadings } = await import("../js/reports.js");
+  const H = 3600000, at = (n, hour) => Array.from({ length: n }, () => ({ last: hour * H }));
+  const mix = earlyReadings([...at(7, 12), ...at(1, 14), ...at(20, 21)]);
+  assert.deepEqual([mix.early.length, mix.from, mix.until, mix.to], [8, 12 * H, 14 * H, 21 * H]);
+  assert.equal(earlyReadings([...at(80, 12), ...at(20, 21)]).early.length, 80);   // mostly morning still counts
+  assert.equal(earlyReadings([...at(10, 19), ...at(20, 21)]), null);              // two hours apart
+  assert.equal(earlyReadings([...at(4, 12), ...at(100, 21)]), null);              // a few early ones
+  assert.equal(earlyReadings([...at(100, 12), ...at(5, 21)]), null);              // a few late ones
+  assert.equal(earlyReadings([]), null);
+});

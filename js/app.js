@@ -7,7 +7,7 @@ import { HOUR, LATENCY, SOURCE as MRMS_NAME, accumulate, blockKm, domainOf, loca
 import { SOURCE as NSA_NAME, cellsIn, endTimes, sampler as nsaSampler, stampOf, timeOf, total as nsaTotal } from "./nsa.js";
 import { loadTerrain } from "./terrain.js";
 import { zoomControls, zoomOf } from "./viewport.js";
-import { ELEMENTS, GROUPS, TRACE, UNITS, combine, hasTotals, openingElement, partialReports, select, shownTime, showAmount, sourceGroup, toCsv, zonedToUtc, titleCase } from "./reports.js";
+import { ELEMENTS, GROUPS, TRACE, UNITS, combine, earlyReadings, hasTotals, openingElement, partialReports, select, shownTime, showAmount, sourceGroup, toCsv, zonedToUtc, titleCase } from "./reports.js";
 
 const MANY_VALUES = 700;         // locations above which values start switched off
 const TABLE_ROWS = 400;
@@ -513,6 +513,68 @@ function renderBackground(background) {
   if (far || missing) line.className = "warn";
 }
 
+// ------------------------------------------------------------ rain totals read at different times
+
+/**
+ * MRMS rain between two times as a sampler, null when it cannot be had, or undefined while it
+ * loads (the page is drawn again when it arrives).
+ */
+function rainBetween(from, to) {
+  const box = mapBox(data.office, rows, "area").map((v, i) => Math.round((v + (i < 2 ? -0.5 : 0.5)) * 10) / 10);
+  const key = JSON.stringify([box, from, to]);
+  if (data.between?.key === key) return data.between.at;
+  if (data.betweenLoading === key) return undefined;
+  const span = mrmsPeriod(from, to);
+  if (span.error) return null;
+  data.betweenLoading = key;
+  const mine = data;
+  accumulate({ domain: domainOf(mine.area), box, km: blockKm(mine.area.bounds), from: span.from, to: span.to, signal: running?.signal })
+    .then(mrmsSampler, () => null)
+    .then(at => {
+      if (data !== mine || mine.betweenLoading !== key) return;
+      mine.betweenLoading = null;
+      mine.between = { key, at };
+      render();
+    });
+  return undefined;
+}
+
+/**
+ * Warns when a rainfall map mixes totals read hours apart. With the MRMS background on, MRMS says
+ * how much fell in between, and nothing is said when that is next to none. Without it no MRMS
+ * files are fetched, so the warning goes by the reading times alone.
+ */
+function renderTiming() {
+  const line = $("timenote"), reports = used();
+  const mix = element === "precip" && !isMrms() ? earlyReadings(reports) : null;
+  line.hidden = true;
+  if (!mix) return;
+  let fell = null;
+  if ($("background").checked) {
+    const latest = Math.floor((Date.now() - LATENCY) / HOUR) * HOUR;
+    const from = Math.round(mix.from / HOUR) * HOUR, to = Math.min(Math.round(mix.to / HOUR) * HOUR, latest);
+    const at = to > from ? rainBetween(from, to) : null;
+    if (at === undefined) return;
+    const found = at ? mix.early.map(r => at(r.lat, r.lon)).filter(v => !Number.isNaN(v)) : [];
+    if (found.length) fell = found.reduce((s, v) => s + v, 0) / found.length;
+    if (fell !== null && fell < 0.05) return;
+  }
+  // name the observers to untick when the early totals are nearly all theirs and few others are
+  const tally = list => list.reduce((m, r) => m.set(sourceGroup(r.source), (m.get(sourceGroup(r.source)) || 0) + 1), new Map());
+  const [group, n] = [...tally(mix.early)].sort((a, b) => b[1] - a[1])[0];
+  const others = (tally(reports).get(group) || 0) - n;
+  const tz = data.office.tz;
+  const remedy = n >= 0.9 * mix.early.length && others <= 0.2 * (reports.length - mix.early.length)
+    ? `untick ${group} under Observers`
+    : `put a time after ${when(mix.until, tz)} in “Rain ended”`;
+  line.textContent = `Mixed reading times: ${mix.early.length} of ${reports.length} totals were read by ${when(mix.until, tz)}, `
+    + `others as late as ${when(mix.to, tz)}. `
+    + (fell === null ? "If rain was still falling, the early ones are short. "
+      : `MRMS shows about ${fell.toFixed(2)} in more falling at those sites in between, so they are short. `)
+    + `To leave them out, ${remedy}.`;
+  line.hidden = false;
+}
+
 function render() {
   if (!data) return;
   $("results").classList.toggle("nsa", Boolean(data.nsa));
@@ -550,6 +612,7 @@ function render() {
   rows = element ? locations(element) : [];
   markEarly();
   renderMap();
+  renderTiming();
   renderStats();
   renderTable();
   clearTimeout(scoring);
@@ -579,7 +642,7 @@ function remember(map, key, work) {
 /** Locations that go into the shading, statistics and downloads. */
 const used = () => rows.filter(r => !r.early && !leftOut().has(r.key));
 
-/** The "Snow ended" time in the office's time zone, or null. */
+/** The "Snow ended" or "Rain ended" time in the office's time zone, or null. */
 function cutoff() {
   const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec($("cutoff").value);
   return m ? zonedToUtc(+m[1], +m[2], +m[3], +m[4], +m[5], data.office.tz) : null;
@@ -591,7 +654,7 @@ function cutoff() {
  */
 function markEarly() {
   const on = $("complete").checked && !isMrms(), at = cutoff();
-  $("cutofflabel").textContent = ELEMENTS[element]?.total === false ? "Use reports after" : "Snow ended";
+  $("cutofflabel").textContent = ELEMENTS[element]?.total === false ? "Use reports after" : element === "precip" ? "Rain ended" : "Snow ended";
   const partial = on && at === null && element === "snow"
     ? partialReports(rows.filter(r => !leftOut().has(r.key))) : null;
   rows = rows.map(r => ({ ...r, early: on && (at !== null ? r.last < at : Boolean(partial?.has(r.key))) }));

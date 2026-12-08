@@ -95,6 +95,12 @@ between 25 and 40 km from the nearest report, so farther out the map shows MRMS 
   reported total over all report sites. The line under the checkbox says what was used and how the
   two compare. Choose the length and ending time yourself when it looks wrong.
 - **Average miss** shows the score with and without the background.
+- **Mixed reading times.** A warning appears when a tenth or more of the totals were read at least
+  4 hours before another tenth or more, such as morning CoCoRaHS totals beside afternoon ones. With
+  the background on it says how much MRMS has falling in between, and stays quiet if that is under
+  0.05 in. It works with the background off too, going by the times alone.
+- **Statements may leave out light amounts.** The GYX rainfall tables of 7 December 2026 listed
+  nothing under 1.00 in, so a reports-only map could not show less than that.
 - Terrain adjustment is off while the background is on: MRMS already has terrain detail.
 - **Snowfall has no such option.** In testing, MRMS lost much of the snow between radars and behind
   blocked beams.

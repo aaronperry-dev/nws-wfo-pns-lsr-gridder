@@ -448,6 +448,19 @@ function naturalWithout(stations, targets, values, cell) {
 // A correction reaches this far (km) from a report, or 2.5 grid cells on coarser maps. Tested on
 // 11 snowstorms: a longer reach made predictions of unreported places slightly worse.
 const KEEP_KM = 4;
+/**
+ * The station with the highest value in each grid cell, in the order given. Peak winds are shown
+ * and gridded this way, so that a calmer neighbour never waters down the strongest gust.
+ */
+export function highestPerCell(stations, cell) {
+  const best = new Map();
+  stations.forEach((s, i) => {
+    const key = `${Math.floor(s.x / cell)},${Math.floor(s.y / cell)}`;
+    if (!best.has(key) || s.v > stations[best.get(key)].v) best.set(key, i);
+  });
+  return [...best.values()].sort((a, b) => a - b);
+}
+
 // A mountaintop gust belongs to the heights near it: ground within `band` metres of the summit's
 // height rises towards it, fully within `full` km and not at all beyond `far` km.
 const SUMMIT = { band: 600, full: 8, far: 15 };
@@ -459,11 +472,11 @@ function middle(values) {
 }
 
 /**
- * Sets each pixel holding reports to what was reported there (the middle value where several
- * share a pixel) and fades that correction into the smooth field around it. Changes `field`
+ * Sets each pixel holding reports to what was reported there (where several share a pixel, the
+ * middle value, or the highest with `peaks`) and fades that correction into the field around it. Changes `field`
  * in place and returns the reach in km. Stations must have x and y in the field's frame.
  */
-function restore(field, stations, { nx, ny, cell }) {
+function restore(field, stations, { nx, ny, cell }, peaks = false) {
   const radius = Math.max(KEEP_KM, 2.5 * cell), reach = Math.ceil(radius / cell);
   const cells = new Map();
   for (const s of stations) {
@@ -475,7 +488,7 @@ function restore(field, stations, { nx, ny, cell }) {
   const sum = new Float32Array(nx * ny), total = new Float32Array(nx * ny), strength = new Float32Array(nx * ny);
   const reported = [];
   for (const [k, values] of cells) {
-    const value = middle(values), residual = value - field[k], ci = k % nx, cj = (k - ci) / nx;
+    const value = peaks ? Math.max(...values) : middle(values), residual = value - field[k], ci = k % nx, cj = (k - ci) / nx;
     reported.push([k, value]);
     for (let j = Math.max(0, cj - reach); j <= Math.min(ny - 1, cj + reach); j++) {
       for (let i = Math.max(0, ci - reach); i <= Math.min(nx - 1, ci + reach); i++) {
@@ -570,10 +583,10 @@ function limiter(stations, values) {
 const fields = new Map();
 
 export function buildField(stations, options) {
-  const { wide, tall, method, smooth, terrain, fine, keep, elevation, ground = "", backgroundKey = "" } = options;
+  const { wide, tall, method, smooth, terrain, fine, keep, elevation, ground = "", backgroundKey = "", peaks } = options;
   // `ground` names the elevation data in use; without a name an elevation field is not kept
   if ((terrain && elevation && !ground) || (options.background && !backgroundKey)) return computeField(stations, options);
-  const key = JSON.stringify([wide, tall, method, method === "barnes" ? smooth : "", Boolean(terrain && elevation),
+  const key = JSON.stringify([Boolean(peaks), wide, tall, method, method === "barnes" ? smooth : "", Boolean(terrain && elevation),
                               fine, Boolean(keep), ground, backgroundKey, stations.map(s => [s.x, s.y, s.v, s.z, s.g, s.b, s.top])]);
   const found = fields.get(key);
   fields.delete(key);
@@ -596,17 +609,19 @@ function computeField(all, options) {
   const lift = terrain?.lift ?? null;
   const value = background ? s => s.v - s.b : lift ? s => s.v - lift(s.x, s.y, s.z) : s => s.v;
   const fits = { trend: terrain?.trend ?? null, offices: terrain?.offices ?? null, applied: Boolean(lift) };
+  // the terrain fit above sees every report; only what is gridded keeps one per cell
+  const gridded = options.peaks && !background ? highestPerCell(stations, base.cell).map(i => stations[i]) : stations;
 
   let grid, sd = null;
   if (method === "natural") {
-    grid = naturalGrid(stations, value, base);
+    grid = naturalGrid(gridded, value, base);
   } else if (method === "kriging") {
-    ({ grid, sd } = krigeGrid(stations, value, krigingModel(stations, value), base));
+    ({ grid, sd } = krigeGrid(gridded, value, krigingModel(gridded, value), base));
   } else {
     const [length, radius] = SMOOTH[smooth];
-    grid = analyze(stations.map(s => ({ x: s.x, y: s.y, v: value(s) })),
+    grid = analyze(gridded.map(s => ({ x: s.x, y: s.y, v: value(s) })),
                    { ...base, x0: 0, y0: 0, length, radius, min: lift || background ? -Infinity : 0 });
-    const limit = limiter(stations, stations.map(value));
+    const limit = limiter(gridded, gridded.map(value));
     for (let j = 0; j < base.ny; j++) {
       for (let i = 0; i < base.nx; i++) {
         const k = j * base.nx + i;
@@ -637,7 +652,7 @@ function computeField(all, options) {
       if (spread) spread[j * out.nx + i] = between(sd, base.nx, base.ny, u, v);
     }
   }
-  const kept = keep ? restore(field, stations, out) : 0;
+  const kept = keep ? restore(field, gridded, out, options.peaks) : 0;
   raiseSummits(field, summits, out, heights, Boolean(options.keep));
   return { grid: field, sd: spread, ...out, ...fits, kept };
 }
@@ -716,17 +731,21 @@ function barnesWithout(stations, targets, values, length, reach) {
  * Average miss when each target station is predicted from all the others.
  * targets are indices into stations. Returns {mae, n}, or null with too few reports.
  */
-export function crossValidate(stations, targets, { method, smooth, terrain, background = false }) {
-  if (stations.length < 10 || !targets.length) return null;
-  const fits = terrain && !background ? fitTerrain(stations) : null;
+export function crossValidate(all, wanted, { method, smooth, terrain, background = false, peaks = false, cell = 1.5 }) {
+  if (all.length < 10 || !wanted.length) return null;
+  const fits = terrain && !background ? fitTerrain(all) : null;
   const lift = fits?.lift ?? null;
+  // which fit each station belongs to, and its place in that fit
+  const fitted = [];
+  for (const { list, fit } of fits?.parts ?? []) {
+    if (fit?.reliable) list.forEach((i, at) => { fitted[i] = { fit, at }; });
+  }
+  const chosen = peaks && !background ? highestPerCell(all, cell) : all.map((_, i) => i);
+  const place = new Map(chosen.map((i, k) => [i, k]));
+  const stations = chosen.map(i => all[i]), own = chosen.map(i => fitted[i]);
+  const targets = wanted.filter(i => place.has(i)).map(i => place.get(i));
   const effect = stations.map(s => (background ? s.b : lift ? lift(s.x, s.y, s.z) : 0));
   const flat = stations.map((s, i) => s.v - effect[i]), z = stations.map(s => (lift ? s.z / 100 : 0));
-  // which fit each station belongs to, and its place in that fit
-  const own = [];
-  for (const { list, fit } of fits?.parts ?? []) {
-    if (fit?.reliable) list.forEach((i, at) => { own[i] = { fit, at }; });
-  }
   let fromFlat, fromZ;
   if (method === "natural") {
     fromFlat = naturalWithout(stations, targets, flat, 1.5);

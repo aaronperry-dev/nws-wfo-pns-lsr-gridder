@@ -43,8 +43,19 @@ export function regionArea(catalog, id) {
            states: new Set(region.states), bounds: region.bounds, wrap: false, tz: offices[0].tz };
 }
 
-/** True when a report belongs on this area's map. Office searches keep all they are sent. */
-export const inArea = (area, report) => !area.states || area.states.has(report.state);
+// storm reports from the water give a marine area code where others give a state
+const MARINE = /^(AM|AN|AT|GM|LC|LE|LH|LM|LO|LS|PH|PK|PM|PS|PZ|SL)$/i;
+
+/**
+ * True when a report belongs on this area's map. Office searches keep all they are sent; regions
+ * keep their states' reports and those from the water within their offices' reach.
+ */
+export const inArea = (area, report) => {
+  if (!area.states || area.states.has(report.state)) return true;
+  if (!MARINE.test(report.state) || !area.bounds) return false;
+  const [west, south, east, north] = area.bounds;
+  return report.lat >= south - 0.3 && report.lat <= north + 0.3 && report.lon >= west - 0.3 && report.lon <= east + 0.3;
+};
 
 /**
  * The storm window across time zones: midnight in the easternmost office's zone to the end

@@ -11,7 +11,7 @@ const NO_DATA = "#c8c8c3";           // inside the area: no report near enough t
 
 function frame(office, points, extent, lonOf) {
   let [west, south, east, north] = office.bounds;
-  west -= 0.15; east += 0.15; south -= 0.1; north += 0.1;
+  west -= 0.22; east += 0.22; south -= 0.16; north += 0.1;    // room for 10 miles of water
   if (extent === "reports" && points.length) {
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     for (const p of points) {
@@ -199,9 +199,10 @@ function makeSpace(size = 40) {
  * Chooses which report dots to draw so that none covers another or a city name. The largest
  * amount goes first, then the middle value of each small patch (so crowded places are neither
  * overstated nor understated), then whatever still fits, and "set aside" reports last.
+ * With `peaks` (wind) the dots go in from the highest down, so no dot is hidden by a lower one.
  * `spots` is [{x, y, p, out}]; sets `shown` on each. Reports the user left out always show.
  */
-export function layoutDots(spots, spacing, blocked = () => false) {
+export function layoutDots(spots, spacing, blocked = () => false, peaks = false) {
   const placed = new Map(), cellOf = v => Math.floor(v / spacing);
   const clear = d => {
     for (let i = cellOf(d.x) - 1; i <= cellOf(d.x) + 1; i++) {
@@ -231,10 +232,50 @@ export function layoutDots(spots, spacing, blocked = () => false) {
     if (!patches.has(key)) patches.set(key, []);
     patches.get(key).push(d);
   }
-  for (const list of patches.values()) consider(list.sort((a, b) => a.p.value - b.p.value)[list.length >> 1]);
-  for (const d of used) consider(d);
+  if (!peaks) for (const list of patches.values()) consider(list.sort((a, b) => a.p.value - b.p.value)[list.length >> 1]);
+  for (const d of peaks ? [...used].sort((a, b) => b.p.value - a.p.value) : used) consider(d);
   for (const d of spots) if (d.p.early && !d.out) consider(d);
   return spots;
+}
+
+const TOP_GUSTS = 40;
+// 10 miles out from the shore, and only within `near` km of a report; `border` km of water beside
+// foreign land is left, as its coarser outline does not quite meet the US one
+const OFFSHORE = { km: 16.09, near: 25, border: 3 };
+
+/**
+ * A mask the size of the canvas covering `rings` (the shaded land) and the water within 10 miles
+ * of it where coastal or marine reports are near enough to say something about it.
+ */
+function offshoreMask(canvas, ratio, g, base, rings, reports) {
+  const mask = canvas.ownerDocument.createElement("canvas");
+  mask.width = canvas.width;
+  mask.height = canvas.height;
+  const ctx = mask.getContext("2d");
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.fillStyle = ctx.strokeStyle = "#000";
+  ctx.lineJoin = ctx.lineCap = "round";
+  outline(ctx, g, rings);                                    // the land, widened by 10 miles
+  ctx.fill("evenodd");
+  ctx.lineWidth = 2 * OFFSHORE.km * g.scale;
+  ctx.stroke();
+  ctx.globalCompositeOperation = "destination-out";          // less all land: that leaves water
+  for (const land of [base.states, base.area, base.foreign]) { outline(ctx, g, land); ctx.fill("evenodd"); }
+  outline(ctx, g, base.foreign);
+  ctx.lineWidth = 2 * OFFSHORE.border * g.scale;
+  ctx.stroke();
+  ctx.globalCompositeOperation = "destination-in";           // near a report
+  ctx.beginPath();
+  for (const p of reports) {
+    const [x, y] = g.px(p.lon, p.lat);
+    ctx.moveTo(x + OFFSHORE.near * g.scale, y);
+    ctx.arc(x, y, OFFSHORE.near * g.scale, 0, 7);
+  }
+  ctx.fill();
+  ctx.globalCompositeOperation = "source-over";
+  outline(ctx, g, rings);
+  ctx.fill("evenodd");
+  return mask;
 }
 
 /** How many Census towns a view this many kilometres across has room to name. */
@@ -372,7 +413,7 @@ export function drawMap(canvas, options) {
   }
   const field = alone ?? (stations.length ? buildField(stations, {
     wide: f.wide, tall: f.tall, method: options.method, smooth: options.smooth,
-    terrain: Boolean(options.terrain), fine: options.fine, keep: options.keep, elevation,
+    terrain: Boolean(options.terrain), fine: options.fine, keep: options.keep, elevation, peaks: options.peaks,
     ground: options.terrain ? `${options.terrain.key} ${f.box}` : "",
     background: background || null,
     backgroundKey: options.background ? `${options.background.key} ${f.box}` : "",
@@ -392,14 +433,29 @@ export function drawMap(canvas, options) {
   if (shaded) {
     // grey wherever there is no estimate; the shading, drawn next, covers everywhere else
     outline(ctx, g, base.area); ctx.fillStyle = NO_DATA; ctx.fill("evenodd");
-    ctx.save();
-    outline(ctx, g, options.clip || !base.states.length ? base.area : base.states);
-    ctx.clip("evenodd");
-    ctx.imageSmoothingEnabled = false;
+    const land = options.clip || !base.states.length ? base.area : base.states;
     // scaled up without blurring
-    ctx.drawImage(picture(grid, nx, ny, ramp), -window_.x0 * g.scale, HEAD - window_.y0 * g.scale,
-                  nx * cell * g.scale, ny * cell * g.scale);
-    ctx.restore();
+    const paint = to => {
+      to.imageSmoothingEnabled = false;
+      to.drawImage(picture(grid, nx, ny, ramp), -window_.x0 * g.scale, HEAD - window_.y0 * g.scale,
+                   nx * cell * g.scale, ny * cell * g.scale);
+    };
+    if (options.offshore && !alone) {
+      const mask = offshoreMask(canvas, ratio, g, base, land, used), pen = mask.getContext("2d");
+      pen.globalCompositeOperation = "source-in";            // the shading, only where the mask is
+      paint(pen);
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.beginPath(); ctx.rect(0, HEAD * ratio, canvas.width, f.height * ratio); ctx.clip();
+      ctx.drawImage(mask, 0, 0);
+      ctx.restore();
+    } else {
+      ctx.save();
+      outline(ctx, g, land);
+      ctx.clip("evenodd");
+      paint(ctx);
+      ctx.restore();
+    }
   }
   // on very wide maps counties would be a grey mesh and heavy borders would hide the shading
   const broad = g.wide > 2000;
@@ -428,6 +484,12 @@ export function drawMap(canvas, options) {
   const taken = makeSpace(), important = makeSpace();
   const largest = dots.reduce((a, d) => (d.p.early || d.out || (a && a.p.value >= d.p.value) ? a : d), null);
   for (const d of dots) if (d.out || (showDots && d === largest)) important.add(around(d, radiusPx + 1));
+  if (showDots && options.peaks) {
+    // city names move out of the way of the strongest gusts
+    layoutDots(dots, spacing, () => false, true);
+    const strongest = dots.filter(d => d.shown && !d.p.early).sort((a, b) => b.p.value - a.p.value).slice(0, TOP_GUSTS);
+    for (const d of strongest) important.add(around(d, radiusPx + 1));
+  }
 
   // city names, largest first, on whichever side of the town is free
   ctx.font = "12px system-ui,sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
@@ -448,7 +510,7 @@ export function drawMap(canvas, options) {
     }
   }
 
-  layoutDots(dots, spacing, d => !taken.free(around(d, radiusPx)));
+  layoutDots(dots, spacing, d => !taken.free(around(d, radiusPx)), options.peaks);
   // the chosen spot's tag keeps amounts and town names from under it
   const mark = options.mark && tagFor(ctx, g, f, options.mark, grid && valueIn({ f, grid, sd, nx, ny, cell }, options.mark).estimate);
   if (mark) { taken.add(mark.box); taken.add(mark.ring); }

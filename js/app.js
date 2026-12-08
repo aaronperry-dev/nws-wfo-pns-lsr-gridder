@@ -997,7 +997,7 @@ function render() {
   $("restore").textContent = `Restore ${out} left out`;
   $("png").disabled = $("csv").disabled = !used().length;
   $("smooth").disabled = methodUsed() !== "barnes";
-  $("clip").disabled = !$("shading").checked;
+  $("clip").disabled = $("offshore").disabled = !$("shading").checked;
   $("map").setAttribute("aria-label", `Map of ${rows.length} reports for ${data.area.name}`);
 }
 
@@ -1089,7 +1089,8 @@ function renderMap() {
     background: background && { at: background.at, key: background.key },
     extent: $("extent").value, smooth: $("smooth").value,
     shading: $("shading").checked, keep: $("keep").checked, dots: $("dots").checked, values: $("values").checked, clip: $("clip").checked,
-    method, terrain: ground, fine: $("fine").checked, zoom, noData: isMrms() || background ? "No MRMS Analysis Nearby" : undefined,
+    method, terrain: ground, fine: $("fine").checked, zoom,
+    peaks: !ELEMENTS[element].total, offshore: $("offshore").checked && !isMrms(), noData: isMrms() || background ? "No MRMS Analysis Nearby" : undefined,
     unit: UNITS[unitOf()].title, towns: viewTowns(), mark: spotMark(),
     note: method === "kriging" ? "Kriging" : method === "natural" ? "Natural Neighbor" : `Barnes, ${$("smooth").value}`,
   });
@@ -1176,7 +1177,8 @@ function renderAccuracy() {
   // an even sample is enough to score very large searches
   const every = Math.max(1, Math.ceil(late.length / ACCURACY_SAMPLE));
   const targets = late.filter((_, i) => i % every === 0);
-  const settings = { method: methodUsed(), smooth: $("smooth").value, terrain: Boolean(ground) };
+  const settings = { method: methodUsed(), smooth: $("smooth").value, terrain: Boolean(ground),
+                     peaks: !total, cell: Math.max(1.5, view.f.wide / 360) };
   const key = JSON.stringify([element, settings, ground && $("extent").value, since, train.map(r => r.key + r.value)]);
   const score = remember(data.scores, key, () => crossValidate(stations, targets, settings));
   const under = background && remember(data.scores, key + background.key,
@@ -1460,7 +1462,7 @@ async function start() {
     show: next => { zoom = next; renderMap(); },
     zoomIn: $("zoomin"), zoomOut: $("zoomout"), reset: $("zoomreset"),
   });
-  for (const id of ["extent", "smooth", "shading", "clip", "keep", "complete", "method", "terrain", "fine", "background", "bghours", "bgend", "highest"]) {
+  for (const id of ["extent", "smooth", "shading", "clip", "keep", "complete", "method", "terrain", "fine", "background", "bghours", "bgend", "highest", "offshore"]) {
     $(id).onchange = render;
   }
   $("extent").onchange = () => { zoom = null; render(); };      // a different full map

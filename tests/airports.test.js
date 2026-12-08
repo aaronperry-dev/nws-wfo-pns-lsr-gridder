@@ -64,7 +64,7 @@ test("a mountaintop gust stays at the summit, or on the high ground when terrain
   const valley = [[10, 10], [40, 10], [10, 40], [40, 40], [25, 40], [25, 10]].map(([x, y]) => ({ x, y, v: 40, z: 200 }));
   const summit = { x: 25, y: 25, v: 120, z: 1900, top: 1900 };
   const ridge = (x, y) => (Math.hypot(x - 25, y - 25) < 5 ? 1900 : 200);
-  const base = { wide: 50, tall: 50, method: "natural", smooth: "standard", fine: false, keep: true };
+  const base = { wide: 50, tall: 50, method: "natural", smooth: "Standard", fine: false, keep: true };
   const at = (f, x, y) => f.grid[Math.floor(y / f.cell) * f.nx + Math.floor(x / f.cell)];
   const flat = buildField([...valley, summit], base);
   assert.equal(at(flat, 25, 25), 120);

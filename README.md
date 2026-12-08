@@ -198,6 +198,9 @@ CSV and PNG). Both use the colors and whole-mph steps of the NWS Portland/Gray w
 - **What is left out.** Wind damage, tornado and hurricane reports (they give no speed), wind chill,
   a trace or zero, and any speed in a unit that is not mph or knots. Knots are converted to whole mph.
   CoCoRaHS does not observe wind, so the CoCoRaHS box is empty for wind.
+- **The highest gust wins a grid cell.** Where several wind reports share a grid cell (1.5 km, or
+  1/360 of the map's width if more), only the highest is gridded, painted and scored in Average miss.
+  The terrain fit still uses every report.
 - **Peaks, not totals.** A location shows its **highest** report in the window, and nothing is
   added. Because a peak can come at any time, the partial-report screening does not apply and the
   Average miss is scored on every report, not the later half. The time box becomes **Use reports
@@ -215,9 +218,11 @@ CSV and PNG). Both use the colors and whole-mph steps of the NWS Portland/Gray w
 
 Space is handed out in order, and nothing is drawn over something placed before it: report dots
 you left out and the largest report, then city names, then other dots, then values. In crowded
-places only some dots are drawn (the largest, then the middle value of each small patch), and
-the map says how many. Zoomed in, Census town names fill the space that is left: they are placed
-after every dot and value, so they never cover or push out a report. Every report still goes into the shading, hovering, statistics and CSV.
+places only some dots are drawn (the largest, then the middle value of each small patch; for wind,
+from the highest down, so no gust is hidden by a lower one, and city names move aside for the 40
+strongest), and the map says how many. Zoomed in, Census town names fill the space that is left: they are placed
+after every dot and value, so they never cover or push out a report. Every report still goes into
+the shading (but see Wind), hovering, statistics and CSV.
 County lines are dropped on very wide maps, and coastlines and borders are drawn thin. No
 latitude or longitude lines are drawn: the edges where each office's background was cut to a
 rectangle are left out, and lakes on the Canadian border are painted as water, so the border
@@ -226,6 +231,16 @@ does not run across them. Straight state and national borders on land remain.
 Dots have a white edge so they stand out on shading of the same color. Grey means no report is
 near enough to estimate from, which is different from little or no snow. Reports set aside as
 partial are drawn as diamonds.
+
+## Shading Over the Water
+
+**Shade 10 miles offshore** (on by default) carries the shading from the coast out over water, up to
+10 miles, but only within 25 km (15 miles) of a report, so it appears where coastal or marine
+observations can say something. It changes only where shading is drawn: the analysis and terrain fit
+are the same, and water takes the terrain effect of sea level. It also applies to rain and snow maps,
+and not to MRMS-only or NSA maps. A few narrow bays stay unshaded where the state outline counts
+them as land. Region searches now keep storm reports from the water, which carry a sea area code in
+place of a state.
 
 ## Terrain Adjustment and Fine Detail on Combined Maps
 
@@ -287,7 +302,7 @@ partial are drawn as diamonds.
   each map pixel holding a report is set to the amount reported there, and the correction fades
   out within about 4 km (farther on maps wider than about 1,150 km). Pixels are about 0.8 km,
   growing on maps wider than about 575 km. Where several reports share a pixel it shows their
-  middle value, and hovering lists them. Set-aside and left-out reports are not restored. A
+  middle value (for wind, the highest), and hovering lists them. Set-aside and left-out reports are not restored. A
   wrong report is kept just as faithfully, so click its dot to leave it out.
 - **Screen out partial reports** (on by default). For snowfall, a location is set aside when at
   least 3 locations within 30 km, observed 3 or more hours later, have a median at least 2 in

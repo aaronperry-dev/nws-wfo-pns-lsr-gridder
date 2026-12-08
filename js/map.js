@@ -1,6 +1,6 @@
 // Draws the gridded report map on a canvas. No map service or library.
 import { shade, legend, RAMPS, FLOOR } from "./grid.js";
-import { buildField } from "./analysis.js";
+import { buildField, surroundings } from "./analysis.js";
 import { showAmount } from "./reports.js";
 import { reachOf, windowOf } from "./viewport.js";
 
@@ -88,13 +88,34 @@ export function mapBox(office, points, extent) {
   return [Math.min(w, ...lons), Math.min(s, ...lats), Math.max(e, ...lons), Math.max(n, ...lats)];
 }
 
-/** Kilometre positions, values and elevations of the points that go into the analysis. */
-export function stationsFor(office, points, extent, used, terrain, background) {
+let relief = null;            // {key, mean} for the last map that fitted ridge tops
+
+/** The mean elevation around any place on the map or at a report, in the map's kilometres. */
+function reliefOf(f, points, terrain) {
+  const at = points.map(p => f.km(p.lon, p.lat));
+  const box = [Math.min(0, ...at.map(a => a[0])), Math.min(0, ...at.map(a => a[1])),
+               Math.max(f.wide, ...at.map(a => a[0])), Math.max(f.tall, ...at.map(a => a[1]))];
+  const key = `${terrain.key} ${f.box} ${box.map(v => v.toFixed(1))}`;
+  if (relief?.key !== key) {
+    const step = Math.max(1, Math.max(box[2] - box[0], box[3] - box[1]) / 1000);
+    const height = (x, y) => { const [lon, lat] = f.lonlat(x, y); return terrain.at(lat, lon); };
+    relief = { key, mean: surroundings(height, box, step) };
+  }
+  return relief.mean;
+}
+
+/**
+ * Kilometre positions, values and elevations of the points that go into the analysis, and with
+ * `ridges` how far each stands above the country around it.
+ */
+export function stationsFor(office, points, extent, used, terrain, background, ridges) {
   const f = frame(office, points, extent, longitude(office));
+  const mean = ridges && terrain ? reliefOf(f, points, terrain) : null;
   const stations = used.map(p => {
     const [x, y] = f.km(p.lon, p.lat);
     const station = { x, y, v: p.value, z: terrain ? terrain.at(p.lat, p.lon) : 0, g: p.office };
     if (p.summit) station.top = p.summit;
+    if (mean) station.r = Math.max(0, station.z - mean(x, y));
     if (background) station.b = background.at(p.lat, p.lon);
     return station;
   });
@@ -396,7 +417,7 @@ export function drawMap(canvas, options) {
   outline(ctx, g, base.states); ctx.fillStyle = "#efefec"; ctx.fill("evenodd");
   outline(ctx, g, base.area); ctx.fillStyle = "#fbfbf8"; ctx.fill("evenodd");
 
-  const stations = stationsFor(office, points, options.extent, used, options.terrain, options.background);
+  const stations = stationsFor(office, points, options.extent, used, options.terrain, options.background, options.ridges);
   const background = options.background && ((x, y) => {
     const [lon, lat] = f.lonlat(x, y);
     return options.background.at(lat, lon);
@@ -405,6 +426,8 @@ export function drawMap(canvas, options) {
     const [lon, lat] = f.lonlat(x, y);
     return options.terrain.at(lat, lon);
   });
+  const mean = options.ridges && options.terrain ? reliefOf(f, points, options.terrain) : null;
+  const ridge = mean && ((x, y, z) => Math.max(0, z - mean(x, y)));
   let alone = null;
   if (options.surface) {
     const key = `${options.surface.key} ${f.box}`;
@@ -413,7 +436,7 @@ export function drawMap(canvas, options) {
   }
   const field = alone ?? (stations.length ? buildField(stations, {
     wide: f.wide, tall: f.tall, method: options.method, smooth: options.smooth,
-    terrain: Boolean(options.terrain), fine: options.fine, keep: options.keep, elevation, peaks: options.peaks,
+    terrain: Boolean(options.terrain), fine: options.fine, keep: options.keep, elevation, peaks: options.peaks, ridge: ridge || null,
     ground: options.terrain ? `${options.terrain.key} ${f.box}` : "",
     background: background || null,
     backgroundKey: options.background ? `${options.background.key} ${f.box}` : "",

@@ -250,6 +250,16 @@ place of a state.
   coasts with mountains and was usually not told apart from zero, so nothing was applied.
 - An office gets no effect when its reports are too few, too level, or give a slope that cannot
   be told apart from zero. The line under **Analysis** says which.
+- **Ridge tops** (wind gust maps, with Terrain adjustment; off by default). Each office also fits how
+  much higher gusts run per 100 m a spot stands above the average elevation within 8 km (a square
+  16 km across). It is applied only where that is clearly above zero, from at least 5 reports standing
+  40 m or more above theirs; other offices are fitted as before. Where it applies, it can take over from
+  the elevation slope: height and ridge position overlap, and an office's slope may then no longer be
+  told apart from zero, so broad high country and mountain valleys change too.
+  It is off because it has not been shown to help. On the one storm tested (7–8 December 2026), the
+  six-office map's average miss stayed at 6.4 mph, with ridge-top sites a little better (7.6 to 7.4)
+  and sites above 500 m a little worse (8.4 to 8.5). With the New England states alone it was worse:
+  ridge tops 8.3 to 8.6, above 500 m 8.1 to 8.9. Try it again on other wind storms.
 - On six multi-office storm cases, the per-office fits moved the average miss by only about 0.02 in at
   most, up or down, compared with no terrain adjustment. Treat it as shaping the map's detail in hilly
   country, not as a proven gain in accuracy.

@@ -35,22 +35,50 @@ function solve(A, b) {                 // Gaussian elimination with pivoting, sm
 
 // ------------------------------------------------------------ terrain trend
 
+// Ridge tops: how far a spot stands above the mean of the square of country within `km`. An
+// office needs `sites` reports standing at least `high` metres above theirs to fit an effect.
+export const RIDGE = { km: 8, high: 40, sites: 5 };
+
+/** Returns (x, y) -> the mean elevation around a place, from a lattice over [x0, y0, x1, y1] km. */
+export function surroundings(elevation, [x0, y0, x1, y1], step = 1) {
+  const nx = Math.floor((x1 - x0) / step) + 1, ny = Math.floor((y1 - y0) / step) + 1, wide = nx + 1;
+  const sum = new Float64Array(wide * (ny + 1));          // running totals, so any square is four lookups
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0, row = 0; i < nx; i++) {
+      row += elevation(x0 + i * step, y0 + j * step);
+      sum[(j + 1) * wide + i + 1] = sum[j * wide + i + 1] + row;
+    }
+  }
+  const reach = Math.round(RIDGE.km / step), within = (v, n) => Math.max(0, Math.min(n - 1, Math.round(v)));
+  return (x, y) => {
+    const i = within((x - x0) / step, nx), j = within((y - y0) / step, ny);
+    const a = Math.max(0, i - reach), b = Math.min(nx, i + reach + 1);
+    const c = Math.max(0, j - reach), d = Math.min(ny, j + reach + 1);
+    return (sum[d * wide + b] - sum[c * wide + b] - sum[d * wide + a] + sum[c * wide + a]) / ((b - a) * (d - c));
+  };
+}
+
 /**
  * Inches per 100 m of elevation, fitted together with a broad horizontal trend so that
  * a coast-to-inland gradient is not mistaken for an elevation effect. Null when there is
- * too little to fit. `without(i)` is the slope with station i left out.
+ * too little to fit. `without(i)` is the slope with station i left out. With `ridges`, each
+ * station's height above its surroundings (`r`, metres) is fitted too, giving `ridge` per 100 m,
+ * `ridgeReliable` when it is clearly above zero, and `ridgeWithout(i)`.
  */
-export function fitTrend(stations) {
+export function fitTrend(stations, ridges = false) {
   const n = stations.length;
   if (n < 20) return null;
   const mean = key => stations.reduce((s, p) => s + p[key], 0) / n;
   const mx = mean("x"), my = mean("y"), mz = mean("z");
   if (Math.sqrt(stations.reduce((s, p) => s + (p.z - mz) ** 2, 0) / n) < 30) return null;
+  if (ridges && stations.filter(p => p.r >= RIDGE.high).length < RIDGE.sites) return null;
   const rows = stations.map(p => {
     const x = (p.x - mx) / 100, y = (p.y - my) / 100;
-    return [1, x, y, x * x, y * y, x * y, (p.z - mz) / 100];
+    const row = [1, x, y, x * x, y * y, x * y, (p.z - mz) / 100];
+    if (ridges) row.push(p.r / 100);
+    return row;
   });
-  const m = 7, XtX = Array.from({ length: m }, () => new Array(m).fill(0)), Xty = new Array(m).fill(0);
+  const m = rows[0].length, XtX = Array.from({ length: m }, () => new Array(m).fill(0)), Xty = new Array(m).fill(0);
   rows.forEach((r, i) => {
     for (let a = 0; a < m; a++) {
       Xty[a] += r[a] * stations[i].v;
@@ -58,22 +86,36 @@ export function fitTrend(stations) {
     }
   });
   const coef = solve(XtX, Xty);
-  const inverseColumn = solve(XtX, [0, 0, 0, 0, 0, 0, 1]);
-  if (!coef || !inverseColumn) return null;
+  if (!coef) return null;
   const sse = rows.reduce((s, r, i) => s + (stations[i].v - r.reduce((t, v, a) => t + v * coef[a], 0)) ** 2, 0);
-  const margin = 1.96 * Math.sqrt((sse / (n - m)) * inverseColumn[m - 1]);
-  const slope = coef[m - 1];
-  return {
-    slope, margin, reliable: Math.abs(slope) > margin, meanZ: mz,
-    maxZ: Math.max(...stations.map(p => p.z)),
-    without(i) {
-      const r = rows[i];
-      const got = solve(XtX.map((row, a) => row.map((v, b) => v - r[a] * r[b])),
-                        Xty.map((v, a) => v - r[a] * stations[i].v));
-      return got ? got[m - 1] : slope;
-    },
+  const marginOf = column => {
+    const inverse = solve(XtX, XtX.map((_, a) => Number(a === column)));
+    return inverse && 1.96 * Math.sqrt((sse / (n - m)) * inverse[column]);
   };
+  // one coefficient refitted without station i
+  const left = column => i => {
+    const r = rows[i];
+    const got = solve(XtX.map((row, a) => row.map((v, b) => v - r[a] * r[b])),
+                      Xty.map((v, a) => v - r[a] * stations[i].v));
+    return got ? got[column] : coef[column];
+  };
+  const slope = coef[6], margin = marginOf(6);
+  if (margin === null) return null;
+  const fit = {
+    slope, margin, reliable: Math.abs(slope) > margin, meanZ: mz,
+    maxZ: Math.max(...stations.map(p => p.z)), without: left(6),
+  };
+  if (ridges) {
+    const ridgeMargin = marginOf(7);
+    if (ridgeMargin === null) return null;
+    Object.assign(fit, { ridge: coef[7], ridgeMargin, ridgeReliable: coef[7] > ridgeMargin,
+                         maxR: Math.max(...stations.map(p => p.r)), ridgeWithout: left(7) });
+  }
+  return fit;
 }
+
+/** Whether a fit changes the map at all. */
+const counts = fit => Boolean(fit && (fit.reliable || fit.ridgeReliable));
 
 /** Each office's effect, weighted at every place by how near its reports are. */
 function blended(stations, parts) {
@@ -86,8 +128,9 @@ function blended(stations, parts) {
   const nx = Math.ceil((east + radius - x0) / BLEND_STEP) + 1, ny = Math.ceil((south + radius - y0) / BLEND_STEP) + 1;
   const empty = () => new Float64Array(nx * ny);
   const all = empty(), rise = empty(), base = empty(), applied = empty(), top = empty();
+  const crest = empty(), crested = empty(), crestTop = empty();
   for (const { list, fit } of parts) {
-    const used = fit?.reliable ? fit : null;
+    const used = fit?.reliable ? fit : null, ridged = fit?.ridgeReliable ? fit : null;
     for (const i of list) {
       const { x, y } = stations[i], u = (x - x0) / BLEND_STEP, v = (y - y0) / BLEND_STEP, r = radius / BLEND_STEP;
       for (let b = Math.max(0, Math.ceil(v - r)); b <= Math.min(ny - 1, Math.floor(v + r)); b++) {
@@ -96,6 +139,7 @@ function blended(stations, parts) {
           if (d > radius ** 2) continue;
           const w = Math.exp(-d / BLEND_KM ** 2), k = b * nx + a;
           all[k] += w;
+          if (ridged) { crest[k] += w * ridged.ridge; crested[k] += w; crestTop[k] += w * ridged.maxR; }
           if (!used) continue;                    // an office with no effect pulls it towards none
           rise[k] += w * used.slope;
           base[k] += w * used.slope * used.meanZ;
@@ -106,42 +150,58 @@ function blended(stations, parts) {
     }
   }
   for (let k = 0; k < all.length; k++) {
-    if (all[k]) { rise[k] /= all[k]; base[k] /= all[k]; }
+    if (all[k]) { rise[k] /= all[k]; base[k] /= all[k]; crest[k] /= all[k]; }
     top[k] = applied[k] ? top[k] / applied[k] : NaN;
+    crestTop[k] = crested[k] ? crestTop[k] / crested[k] : NaN;
   }
-  return (x, y, z) => {
+  return (x, y, z, r = 0) => {
     const u = (x - x0) / BLEND_STEP, v = (y - y0) / BLEND_STEP, highest = between(top, nx, ny, u, v);
-    if (Number.isNaN(highest)) return 0;
-    return (between(rise, nx, ny, u, v) * Math.min(highest, z) - between(base, nx, ny, u, v)) / 100;
+    let effect = 0;
+    if (!Number.isNaN(highest)) {
+      effect = (between(rise, nx, ny, u, v) * Math.min(highest, z) - between(base, nx, ny, u, v)) / 100;
+    }
+    if (r > 0) {
+      const tallest = between(crestTop, nx, ny, u, v);
+      if (!Number.isNaN(tallest)) effect += (between(crest, nx, ny, u, v) * Math.min(tallest, r)) / 100;
+    }
+    return effect;
   };
 }
 
 /**
- * The elevation effect to take out of the reports and put back on the grid. Reports from
+ * The terrain effect to take out of the reports and put back on the grid. Reports from
  * several offices are fitted office by office, as on each office's own map: a single slope
  * across a wide area mixes coasts with mountains and seldom stands out from zero.
- * `lift(x, y, z)` is the effect in inches at a place and elevation, never reaching above the
- * highest report fitted; it is null when no effect can be told apart from zero.
+ * `lift(x, y, z, r)` is the effect at a place, elevation and height above its surroundings,
+ * never reaching beyond the highest report fitted; it is null when no effect can be told apart
+ * from zero. With `ridges`, an office whose reports clearly show ridge tops running higher gets
+ * that effect as well; any other office is fitted exactly as without it.
  */
-export function fitTerrain(stations) {
+export function fitTerrain(stations, ridges = false) {
   const members = new Map();
   stations.forEach((s, i) => {
     const id = s.g || "";
     if (!members.has(id)) members.set(id, []);
     members.get(id).push(i);
   });
-  const parts = [...members].map(([id, list]) => ({ id, list, fit: fitTrend(list.map(i => stations[i])) }));
-  const used = parts.filter(p => p.fit?.reliable);
+  const parts = [...members].map(([id, list]) => {
+    const own = list.map(i => stations[i]);
+    const crested = ridges ? fitTrend(own, true) : null;
+    return { id, list, fit: crested?.ridgeReliable ? crested : fitTrend(own) };
+  });
+  const used = parts.filter(p => counts(p.fit));
   const one = parts.length < 2;
   const only = one && used.length ? used[0].fit : null;
   const lift = !used.length ? null
-    : one ? (x, y, z) => (only.slope * (Math.min(only.maxZ, z) - only.meanZ)) / 100
+    : one ? (x, y, z, r = 0) => (only.reliable ? (only.slope * (Math.min(only.maxZ, z) - only.meanZ)) / 100 : 0)
+                              + (only.ridgeReliable ? (only.ridge * Math.min(only.maxR, r)) / 100 : 0)
     : blended(stations, parts);
   return {
     parts, lift,
     trend: one ? parts[0]?.fit ?? null : null,
     offices: one ? null : parts.map(({ id, list, fit }) => ({ id, n: list.length, fitted: Boolean(fit), applied: Boolean(fit?.reliable),
-                                                        slope: fit?.slope, margin: fit?.margin }))
+                                                        slope: fit?.slope, margin: fit?.margin,
+                                                        ridge: fit?.ridgeReliable ? fit.ridge : null }))
                                .sort((a, b) => a.id.localeCompare(b.id)),
   };
 }
@@ -570,6 +630,7 @@ function limiter(stations, values) {
 /**
  * options: {wide, tall (km), method: "barnes"|"kriging"|"natural", smooth, terrain: bool,
  *           fine: bool, elevation(x, y) -> metres (needed with terrain),
+ *           ridge(x, y, z) -> metres above the surroundings (optional; stations then carry `r`),
  *           background(x, y) -> a first estimate in the reports' unit, backgroundKey}.
  * With a background (each station carries its value there as `b`), the reports' differences from
  * it are interpolated and added back, fading to nothing away from reports, so the background
@@ -587,7 +648,8 @@ export function buildField(stations, options) {
   // `ground` names the elevation data in use; without a name an elevation field is not kept
   if ((terrain && elevation && !ground) || (options.background && !backgroundKey)) return computeField(stations, options);
   const key = JSON.stringify([Boolean(peaks), wide, tall, method, method === "barnes" ? smooth : "", Boolean(terrain && elevation),
-                              fine, Boolean(keep), ground, backgroundKey, stations.map(s => [s.x, s.y, s.v, s.z, s.g, s.b, s.top])]);
+                              fine, Boolean(keep), ground, backgroundKey, Boolean(options.ridge),
+                              stations.map(s => [s.x, s.y, s.v, s.z, s.g, s.b, s.top, s.r])]);
   const found = fields.get(key);
   fields.delete(key);
   const field = found || computeField(stations, options);
@@ -605,9 +667,10 @@ function computeField(all, options) {
   const shape = size => ({ cell: size, nx: Math.ceil(wide / size), ny: Math.ceil(tall / size) });
   const base = shape(Math.max(1.5, wide / 360));
   const background = options.background ?? null;
-  const terrain = !background && options.terrain && elevation ? fitTerrain(stations) : null;
+  const ridge = options.ridge ?? null;
+  const terrain = !background && options.terrain && elevation ? fitTerrain(stations, Boolean(ridge)) : null;
   const lift = terrain?.lift ?? null;
-  const value = background ? s => s.v - s.b : lift ? s => s.v - lift(s.x, s.y, s.z) : s => s.v;
+  const value = background ? s => s.v - s.b : lift ? s => s.v - lift(s.x, s.y, s.z, s.r) : s => s.v;
   const fits = { trend: terrain?.trend ?? null, offices: terrain?.offices ?? null, applied: Boolean(lift) };
   // the terrain fit above sees every report; only what is gridded keeps one per cell
   const gridded = options.peaks && !background ? highestPerCell(stations, base.cell).map(i => stations[i]) : stations;
@@ -647,7 +710,11 @@ function computeField(all, options) {
       const bi = Math.round(u), bj = Math.round(v);
       if (bi >= base.nx || bj >= base.ny || Number.isNaN(grid[bj * base.nx + bi])) continue;
       const x = (i + 0.5) * out.cell, y = (j + 0.5) * out.cell;
-      const ground = lift ? lift(x, y, elevation(x, y)) : 0;
+      let ground = 0;
+      if (lift) {
+        const z = elevation(x, y);
+        ground = lift(x, y, z, ridge ? ridge(x, y, z) : 0);
+      }
       field[j * out.nx + i] = Math.max(0, between(grid, base.nx, base.ny, u, v) + ground);
       if (spread) spread[j * out.nx + i] = between(sd, base.nx, base.ny, u, v);
     }
@@ -731,39 +798,45 @@ function barnesWithout(stations, targets, values, length, reach) {
  * Average miss when each target station is predicted from all the others.
  * targets are indices into stations. Returns {mae, n}, or null with too few reports.
  */
-export function crossValidate(all, wanted, { method, smooth, terrain, background = false, peaks = false, cell = 1.5 }) {
+export function crossValidate(all, wanted, { method, smooth, terrain, background = false, peaks = false, cell = 1.5,
+                                              ridges = false }) {
   if (all.length < 10 || !wanted.length) return null;
-  const fits = terrain && !background ? fitTerrain(all) : null;
+  const fits = terrain && !background ? fitTerrain(all, ridges) : null;
   const lift = fits?.lift ?? null;
   // which fit each station belongs to, and its place in that fit
   const fitted = [];
   for (const { list, fit } of fits?.parts ?? []) {
-    if (fit?.reliable) list.forEach((i, at) => { fitted[i] = { fit, at }; });
+    if (counts(fit)) list.forEach((i, at) => { fitted[i] = { fit, at }; });
   }
   const chosen = peaks && !background ? highestPerCell(all, cell) : all.map((_, i) => i);
   const place = new Map(chosen.map((i, k) => [i, k]));
   const stations = chosen.map(i => all[i]), own = chosen.map(i => fitted[i]);
   const targets = wanted.filter(i => place.has(i)).map(i => place.get(i));
-  const effect = stations.map(s => (background ? s.b : lift ? lift(s.x, s.y, s.z) : 0));
+  const effect = stations.map(s => (background ? s.b : lift ? lift(s.x, s.y, s.z, s.r) : 0));
   const flat = stations.map((s, i) => s.v - effect[i]), z = stations.map(s => (lift ? s.z / 100 : 0));
-  let fromFlat, fromZ;
+  const crested = own.some(o => o?.fit.ridgeReliable);
+  const r = stations.map(s => (crested ? s.r / 100 : 0));
+  let fromFlat, fromZ, fromR;
   if (method === "natural") {
     fromFlat = naturalWithout(stations, targets, flat, 1.5);
     fromZ = lift ? naturalWithout(stations, targets, z, 1.5) : fromFlat.map(() => 0);
+    fromR = crested ? naturalWithout(stations, targets, r, 1.5) : fromFlat.map(() => 0);
   } else if (method === "kriging") {
     const model = krigingModel(stations.map((s, i) => ({ x: s.x, y: s.y, v: flat[i] })));
     const find = neighbourFinder(stations);
-    fromFlat = []; fromZ = [];
+    fromFlat = []; fromZ = []; fromR = [];
     for (const t of targets) {
       const near = find(stations[t].x, stations[t].y, NEIGHBOURS, t);
       const { weights } = krigeWeights(stations, near, model);
       fromFlat.push(weights.reduce((s, w, k) => s + w * flat[near[k][1]], 0));
       fromZ.push(weights.reduce((s, w, k) => s + w * z[near[k][1]], 0));
+      fromR.push(weights.reduce((s, w, k) => s + w * r[near[k][1]], 0));
     }
   } else {
     const [length, radius] = SMOOTH[smooth], reach = Math.max(3 * length, radius);
     fromFlat = barnesWithout(stations, targets, flat, length, reach);
     fromZ = lift ? barnesWithout(stations, targets, z, length, reach) : fromFlat.map(() => 0);
+    fromR = crested ? barnesWithout(stations, targets, r, length, reach) : fromFlat.map(() => 0);
   }
   // the same limit as on the map, on values with the terrain effect taken out
   const limit = method === "barnes" ? limiter(stations, flat) : null;
@@ -772,10 +845,11 @@ export function crossValidate(all, wanted, { method, smooth, terrain, background
   targets.forEach((t, i) => {
     if (fromFlat[i] === null) return;
     // the target's own office is refitted without it
-    const mine = own[t], change = mine ? mine.fit.without(mine.at) - mine.fit.slope : 0;
-    let estimate = fromFlat[i] + effect[t] + (lift ? change * (z[t] - fromZ[i]) : 0);
+    const mine = own[t], change = mine?.fit.reliable ? mine.fit.without(mine.at) - mine.fit.slope : 0;
+    const more = mine?.fit.ridgeReliable ? mine.fit.ridgeWithout(mine.at) - mine.fit.ridge : 0;
+    let estimate = fromFlat[i] + effect[t] + (lift ? change * (z[t] - fromZ[i]) + more * (r[t] - fromR[i]) : 0);
     if (limit) {
-      const ground = effect[t] + (mine ? change * (z[t] - mine.fit.meanZ / 100) : 0);
+      const ground = effect[t] + (mine ? change * (z[t] - mine.fit.meanZ / 100) + more * r[t] : 0);
       estimate = limit(stations[t].x, stations[t].y, estimate - ground, t) + ground;
     }
     // far from the other reports the map shows mostly the background, so score that

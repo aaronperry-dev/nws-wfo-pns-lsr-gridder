@@ -93,11 +93,11 @@ export function sourceGroup(source) {
   const s = String(source || "").toUpperCase();
   if (/^MRMS/.test(s)) return "MRMS";
   if (/COCORAHS/.test(s)) return "CoCoRaHS";
-  if (/\bCO-?OP\b|COOPERATIVE/.test(s)) return "COOP";
+  if (/\bCO-?OP(A?B)?\b|COOPERATIVE/.test(s)) return "COOP";
   if (/SPOTTER/.test(s)) return "Trained spotter";
   if (/ASOS|AWOS|OFFICIAL|NWS (OFFICE|EMPLOYEE)/.test(s)) return "Official";
   // the networks of automatic stations that most wind reports come from
-  if (/MESONET|CWOP|RAWS|\bAWS\b|BUOY|C-?MAN|NWLON|\bNOS\b|SNOTEL|WEATHERFLOW|WEATHER STATION/.test(s)) return "Mesonet / automated";
+  if (/MESONET|CWOP|RAWS|\bAWS\b|BUOY|C-?MAN|NWLON|\bNOS\b|SNOTEL|WEATHERFLOW|WEATHER STATION|HADS|APRS|EARTH.?NETWORKS|WEATHERXM|RAINWISE|MESO\b|NERRS|\bSCAN\b/.test(s)) return "Mesonet / automated";
   if (/PUBLIC|MEDIA|SOCIAL|HAM|AMATEUR/.test(s)) return "Public";
   return "Other / not given";
 }
@@ -465,6 +465,25 @@ export function earlyReadings(rows) {
   if (early.length < Math.max(MIXED.least, MIXED.share * rows.length)) return null;
   const sorted = early.map(r => r.last).sort((a, b) => a - b);
   return { early, from: sorted[sorted.length >> 1], until: sorted[sorted.length - 1], to };
+}
+
+/** "2026-12-06 4 PM", with the zone's short name unless `zone` is false. */
+export function isoTime(ms, timeZone, zone = true) {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "numeric", minute: "2-digit", timeZoneName: "short" }).formatToParts(ms);
+  const p = Object.fromEntries(parts.map(x => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day} ${p.hour}${p.minute === "00" ? "" : `:${p.minute}`} ${p.dayPeriod}${zone ? ` ${p.timeZoneName}` : ""}`;
+}
+
+const OBSERVERS = { "CoCoRaHS": "CoCoRaHS", "COOP": "COOP", "Trained spotter": "spotter", "Official": "official",
+                    "Mesonet / automated": "mesonet", "Public": "public", "Other / not given": "other" };
+
+/** The reports behind a map, for its heading: "NWS PNS/LSR reports: CoCoRaHS, COOP, mesonet". */
+export function reportsUsed(kinds, rows) {
+  const have = new Set(rows.map(r => sourceGroup(r.source)));
+  const names = GROUPS.filter(g => have.has(g) && OBSERVERS[g]).map(g => OBSERVERS[g]);
+  const products = ["PNS", "LSR"].filter(k => kinds.has(k)).join("/");
+  return `NWS ${products} reports${names.length ? `: ${names.join(", ")}` : ""}`;
 }
 
 /** Reports of one element inside the window, from the chosen kinds and observer groups. */

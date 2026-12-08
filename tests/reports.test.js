@@ -82,7 +82,9 @@ test("an LSR renaming a PNS observer is one location", () => {
 
 test("observer groups", () => {
   for (const [text, group] of [["COCORAHS", "CoCoRaHS"], ["Co-Op Observer", "COOP"], ["COOP", "COOP"],
-    ["Trained Spotter", "Trained spotter"], ["Official NWS Obs", "Official"], ["Public", "Public"], ["", "Other / not given"]]) {
+    ["Trained Spotter", "Trained spotter"], ["Official NWS Obs", "Official"], ["Public", "Public"], ["", "Other / not given"],
+    ["COOPB", "COOP"], ["COOPAB", "COOP"], ["HADS", "Mesonet / automated"], ["ME-MESO", "Mesonet / automated"],
+    ["EARTH-NETWORKS", "Mesonet / automated"], ["APRSWXNET/CWOP", "Mesonet / automated"], ["Emergency Mngr", "Other / not given"]]) {
     assert.equal(R.sourceGroup(text), group, text);
   }
 });
@@ -157,4 +159,12 @@ test("rain totals read hours apart are noticed, a few stragglers are not", async
   assert.equal(earlyReadings([...at(4, 12), ...at(100, 21)]), null);              // a few early ones
   assert.equal(earlyReadings([...at(100, 12), ...at(5, 21)]), null);              // a few late ones
   assert.equal(earlyReadings([]), null);
+});
+
+test("a map heading gives times by date and names only the reports used", () => {
+  assert.equal(R.isoTime(Date.UTC(2026, 11, 6, 21), "America/New_York"), "2026-12-06 4 PM EST");
+  assert.equal(R.isoTime(Date.UTC(2026, 6, 1, 4, 30), "America/New_York", false), "2026-07-01 12:30 AM");
+  const rows = [{ source: "HADS" }, { source: "CoCoRaHS" }, { source: "COOPB" }];
+  assert.equal(R.reportsUsed(new Set(["LSR", "PNS"]), rows), "NWS PNS/LSR reports: CoCoRaHS, COOP, mesonet");
+  assert.equal(R.reportsUsed(new Set(["LSR"]), []), "NWS LSR reports");
 });

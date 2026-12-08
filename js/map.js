@@ -5,7 +5,7 @@ import { showAmount } from "./reports.js";
 import { reachOf, windowOf } from "./viewport.js";
 
 export const CREDIT = "Data compiled and map created by Aaron Perry (aaronperry-dev.github.io)";
-const W = 900, HEAD = 54, FOOT = 62;
+const W = 900, HEAD = 72, FOOT = 62;
 const LAND = "#fbfbf8";              // inside the area: shaded, nothing or under a trace
 const NO_DATA = "#c8c8c3";           // inside the area: no report near enough to estimate from
 
@@ -237,7 +237,7 @@ export function layoutDots(spots, spacing, blocked = () => false) {
 }
 
 /**
- * options: {office, base, points, excluded:Set, ramp, title, period, sourceLine,
+ * options: {office, base, points, excluded:Set, ramp, title, period, detail, sourceLine,
  *           extent, smooth, shading, keep, dots, values, clip, method, terrain, fine, note, zoom, noData}.
  * `noData` names the grey of the key, "No Nearby Reports" unless given. `unit` is the word beside the
  * color bar, "Inches" unless given.
@@ -428,6 +428,11 @@ export function drawMap(canvas, options) {
   ctx.fillText(fit(ctx, options.title, W - countWidth - 12), 12, 26);
   ctx.font = "13px system-ui,sans-serif";
   ctx.fillText(fit(ctx, options.period, W - reserved - 12), 12, 45);
+  let small = 13;                       // what went into the map, across the whole width
+  do ctx.font = `${small}px system-ui,sans-serif`;
+  while (ctx.measureText(options.detail || "").width > W - 24 && --small > 10);
+  ctx.fillText(fit(ctx, options.detail || "", W - 24), 12, 63);
+  ctx.font = "13px system-ui,sans-serif";
   ctx.textAlign = "right";
   ctx.fillText(count, W - 12, 26);
   ctx.fillStyle = "#555"; ctx.fillText(note, W - 12, 45);

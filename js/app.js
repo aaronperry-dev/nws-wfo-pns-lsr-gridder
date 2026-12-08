@@ -7,7 +7,7 @@ import { HOUR, LATENCY, SOURCE as MRMS_NAME, accumulate, blockKm, domainOf, loca
 import { SOURCE as NSA_NAME, cellsIn, endTimes, sampler as nsaSampler, stampOf, timeOf, total as nsaTotal } from "./nsa.js";
 import { loadTerrain } from "./terrain.js";
 import { zoomControls, zoomOf } from "./viewport.js";
-import { ELEMENTS, GROUPS, TRACE, UNITS, combine, earlyReadings, hasTotals, openingElement, partialReports, select, shownTime, showAmount, sourceGroup, toCsv, zonedToUtc, titleCase } from "./reports.js";
+import { ELEMENTS, GROUPS, TRACE, UNITS, combine, earlyReadings, hasTotals, isoTime, reportsUsed, openingElement, partialReports, select, shownTime, showAmount, sourceGroup, toCsv, zonedToUtc, titleCase } from "./reports.js";
 
 const MANY_VALUES = 700;         // locations above which values start switched off
 const TABLE_ROWS = 400;
@@ -414,12 +414,13 @@ function renderNsaMap() {
   $("tip").hidden = true;
   $("map").hidden = false;
   $("zoombar").hidden = false;
-  const { office, base, area, nsa } = data, top = peakCell();
+  const { office, base, nsa } = data, top = peakCell();
   view = drawMap($("map"), {
     office, base, points: [], excluded: new Set(), ramp: "snow",
     surface: { at: nsa.at, key: nsa.key },
-    title: `${area.title}: NOHRSC Snowfall Analysis (Inches)`,
-    period: `${nsa.hours} Hours Ending ${stamped(nsa.end, office.tz)}`,
+    title: "Total Snowfall Analysis (Inches)",
+    period: `${areaTitle()} · ${span(nsa.end - nsa.hours * HOUR, nsa.end, office.tz)}`,
+    detail: `${NSA_NAME}, ${nsa.hours} hour total. No PNS or LSR reports are added by this page.`,
     sourceLine: `${NSA_NAME}, NOAA`,
     count: top ? `Peak ${top.value.toFixed(1)} in` : "",
     extent: "area", shading: $("shading").checked, clip: $("clip").checked, dots: false, values: false,
@@ -511,6 +512,50 @@ function renderBackground(background) {
     + (missing ? ` MRMS lacks ${missing} of these hours.` : "")
     + (far ? " That is far from the reports: try another period or ending time." : "");
   if (far || missing) line.className = "warn";
+}
+
+// ------------------------------------------------------------ map headings
+
+const PRODUCTS = { snow: "Total Snowfall", precip: "Total Precipitation", depth: "Snow Depth", gust: "Peak Wind Gust", wind: "Peak Sustained Wind" };
+
+/** The area as the heading names it: offices by their codes rather than "and 5 Other Offices". */
+function areaTitle() {
+  const { kind, offices, name, title } = data.area;
+  if (kind !== "offices") return title;
+  return offices.length > 8 ? `${offices.length} NWS Offices` : `NWS ${name}`;
+}
+
+const span = (from, to, tz) => `From ${isoTime(from, tz, false)} thru ${isoTime(to, tz)}`;
+
+/** What the map is, what time it covers and what went into it. */
+function heading(background) {
+  const { office, query, window: w } = data, tz = office.tz, units = UNITS[unitOf()].title;
+  if (isMrms()) {
+    const { total } = data.mrms;
+    return {
+      title: `Total Precipitation Estimate (${units})`,
+      period: `${areaTitle()} · ${span(total.from, total.to, tz)}`,
+      detail: "MRMS Multi-Sensor QPE Pass 2 (radar and gauges), liquid equivalent. No observer reports.",
+    };
+  }
+  const shaded = $("shading").checked, points = used();
+  const kinds = new Set(data.reports.filter(r => r.element === element && r.time >= w.from && r.time < w.to
+    && groups.has(sourceGroup(r.source))).map(r => r.kind));
+  const reports = reportsUsed(kinds, points);
+  let time;
+  if (background) time = span(background.from, background.to, tz);
+  else {
+    const dates = query.start === query.end ? `Storm of ${query.start}` : `From ${query.start} thru ${query.end}`;
+    const after = $("complete").checked ? cutoff() : null;
+    time = dates + (after !== null ? `, reports after ${isoTime(after, tz)}`
+      : points.length ? `, reports through ${isoTime(points.reduce((a, r) => Math.max(a, r.last), 0), tz)}` : "")
+      + (after === null && rows.some(r => r.early) ? ", partial reports left out" : "");
+  }
+  return {
+    title: `${PRODUCTS[element]} ${shaded ? "Analysis" : "Reports"} (${units})`,
+    period: `${areaTitle()} · ${time}`,
+    detail: background ? `Using MRMS Multi-Sensor QPE Pass 2 and ${reports}` : `${shaded ? "Interpolated from" : "From"} ${reports}`,
+  };
 }
 
 // ------------------------------------------------------------ rain totals read at different times
@@ -701,21 +746,14 @@ function renderMap() {
   $("zoombar").hidden = !element;
   if (!element) { view = null; controls.drawn(); $("finenote").hidden = true; return; }
   const { office, base, query } = data;
-  const { label, ramp, heading } = ELEMENTS[element];
-  const dates = query.start === query.end ? day(query.start) : `${day(query.start)} to ${day(query.end)}`;
+  const { ramp } = ELEMENTS[element];
   const background = backgroundFor();
   renderBackground(background);
   const ground = backgroundApplies() && $("background").checked ? null : terrainFor();
-  const screened = $("complete").checked;
-  const after = isMrms() ? ", Liquid Equivalent"
-    : screened && cutoff() !== null ? `, Reports After ${when(cutoff(), office.tz)}`
-    : screened && rows.some(r => r.early) ? ", Partial Reports Screened Out"
-    : query.morning ? ", Through Noon the Next Day" : "";
   const method = methodUsed();
   view = drawMap($("map"), {
     office, base, points: rows, excluded: leftOut(), ramp,
-    title: `${data.area.title}: ${isMrms() ? "MRMS Precipitation Estimate" : `${heading || titleCase(label)} Reports${background ? " on MRMS" : ""}`} (${UNITS[unitOf()].title})`,
-    period: `Storm of ${dates}${after}`,
+    ...heading(background),
     sourceLine: isMrms() ? `${MRMS_NAME} via NOAA on AWS`
       : background ? "Reports via IEM · MRMS Pass 2 via NOAA on AWS" : `Reports: ${SOURCE_TEXT[query.source]} via IEM`,
     background: background && { at: background.at, key: background.key },
@@ -723,8 +761,7 @@ function renderMap() {
     shading: $("shading").checked, keep: $("keep").checked, dots: $("dots").checked, values: $("values").checked, clip: $("clip").checked,
     method, terrain: ground, fine: $("fine").checked, zoom, noData: isMrms() || background ? "No MRMS Analysis Nearby" : undefined,
     unit: UNITS[unitOf()].title,
-    note: (method === "kriging" ? "Kriging" : method === "natural" ? "Natural Neighbor" : `Barnes, ${$("smooth").value}`)
-      + (background ? ` · MRMS ${background.hours} h` : ""),
+    note: method === "kriging" ? "Kriging" : method === "natural" ? "Natural Neighbor" : `Barnes, ${$("smooth").value}`,
   });
   zoom = zoomOf(view.f, view.window);
   controls.drawn();

@@ -76,10 +76,10 @@ test("terrain tile reading", () => {
   assert.ok(tilesFor([-215, 50, -140, 65]).list.length <= 36);
 });
 
-test("a location remembers when it was last observed", () => {
+test("a total shows its newest reading and remembers the highest", () => {
   const r = { kind: "LSR", element: "snow", lat: 44, lon: -71, name: "x", source: "", issued: 1 };
   const [got] = combine([{ ...r, value: 8, time: 100 }, { ...r, value: 2, time: 500 }]);
-  assert.deepEqual([got.value, got.time, got.last], [8, 100, 500]);
+  assert.deepEqual([got.value, got.time, got.last, got.most], [2, 500, 500, 8]);
 });
 
 test("Barnes stays within the range of nearby reports", () => {

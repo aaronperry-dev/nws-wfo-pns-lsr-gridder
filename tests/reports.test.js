@@ -61,7 +61,7 @@ test("storm reports: snow, rain and wind speeds, and nothing else", () => {
 const report = extra => ({ kind: "PNS", element: "snow", value: 4, lat: 43.3932, lon: -70.5806,
   name: "Kennebunk 1.8 WNW", time: 1000, issued: 1000, source: "COCORAHS", ...extra });
 
-test("combining keeps the largest value and never adds", () => {
+test("combining keeps the newest value and never adds", () => {
   const got = R.combine([report({}), report({ value: 9, time: 2000, issued: 2000 })]);
   assert.equal(got.length, 1);
   assert.deepEqual([got[0].value, got[0].count], [9, 2]);

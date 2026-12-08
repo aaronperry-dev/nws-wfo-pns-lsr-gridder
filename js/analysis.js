@@ -140,7 +140,7 @@ export function fitTerrain(stations) {
   return {
     parts, lift,
     trend: one ? parts[0]?.fit ?? null : null,
-    offices: one ? null : parts.map(({ id, fit }) => ({ id, fitted: Boolean(fit), applied: Boolean(fit?.reliable),
+    offices: one ? null : parts.map(({ id, list, fit }) => ({ id, n: list.length, fitted: Boolean(fit), applied: Boolean(fit?.reliable),
                                                         slope: fit?.slope, margin: fit?.margin }))
                                .sort((a, b) => a.id.localeCompare(b.id)),
   };

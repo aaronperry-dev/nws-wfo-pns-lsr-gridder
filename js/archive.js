@@ -160,7 +160,7 @@ export async function fetchLsr(offices, window, signal, progress) {
 
 /** `keep` says which reports count towards a statement's "mapped" number. */
 export async function fetchPns(offices, window, signal, progress, keep = () => true) {
-  const reports = [], products = new Map();
+  const reports = [], named = [], products = new Map();
   const settled = isSettled(window);
   const status = await inGroups(offices, [].concat(offices).length, window, signal, progress, async (group, from, to) => {
     // halves of a split overlap by the lag, so each statement is kept once
@@ -174,9 +174,10 @@ export async function fetchPns(offices, window, signal, progress, keep = () => t
       if (products.has(key)) continue;
       const inWindow = parsed.reports.filter(r => r.time >= window.from && r.time < window.to && keep(r));
       for (const r of parsed.reports) reports.push({ ...r, office: office.id });
+      for (const r of parsed.named) named.push({ ...r, office: office.id });
       products.set(key, { ...parsed.info, office: office.id, mapped: inWindow.length });
     }
     return all.length >= PNS_LIMIT;
   });
-  return { reports, products: [...products.values()].sort((a, b) => (b.issued || 0) - (a.issued || 0)), ...status };
+  return { reports, named, products: [...products.values()].sort((a, b) => (b.issued || 0) - (a.issued || 0)), ...status };
 }

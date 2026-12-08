@@ -50,6 +50,22 @@ Examples: `?office=GYX&start=2026-02-22&end=2026-02-23&source=both`,
   the coast, not the ground height, set the pattern, so compare the map with it off.
 - Large searches start with value labels off.
 
+## Statements Without Coordinates
+
+Some offices (Caribou and, often, New York) print tables of place names such as `2 W Greenville`
+with no latitude or longitude. Those rows are positioned this way:
+
+1. A storm report or another statement with exactly the same name lends its coordinates.
+2. Otherwise the town is found in `data/towns`, inside or beside the issuing office's area, and the
+   distance and direction are applied. These are marked **approximate**: in the hover text, in the
+   report table (≈), in the CSV (`position_approximate`) and by a count in the map's heading.
+3. A row naming no town that can be found (a lake, a station or a mountain) is left out. The
+   statement list says how many.
+
+Checked on 7 December 2026 against stations whose true coordinates are known (statements that
+print both), the typical position error was under 1 mile and nine in ten were within 3 miles. In
+steep country that can put a station at the wrong elevation.
+
 ## Looking Up a Town
 
 Type a name in **Find a town** (`Fryeburg`, or `Portland, ME`), or click or tap any spot on the map
@@ -323,12 +339,24 @@ was 6.5 in. That is one rain storm, and not snow.
 ## What the Numbers Mean
 
 - Dates are local to the chosen office (see above for areas spanning time zones).
-- Each location shows its **largest** reported value in the window. Values are never added
-  together, because storm reports are usually running totals. So a range covering two storms,
-  or 24-hour reports from a multi-day storm, can read lower than the true total.
+- For snow, precipitation and snow depth each location shows its **most recent** observation in the
+  window; for wind, its **highest**. Values are never added together, because storm reports are
+  usually running totals. So a range covering two storms, or a 24-hour or other short-period report
+  that follows a fuller total, can read lower than the true total.
 - A location whose only report was early in the storm, or covers a few hours, shows that partial
   value. Click its dot to leave it out of the shading.
 - A reissued report for the same observation time replaces the earlier one.
+- Listings of one station are joined however they are named: the same surveyed point (within 150 m); the same
+  name or rounded position within 3 km; the same time and amount within 1.5 km (unless one statement lists both); or a
+  storm report whose rounded position (0.01°) is that of one statement station. For totals, a shared
+  name does not join different kinds of observer, so a spotter and a CoCoRaHS gauge elsewhere in the
+  same town stay two locations.
+- Because the newest reading wins, a date range that reaches past a storm can replace its totals
+  with a later 24-hour amount or a later, smaller snowfall. **Use each location’s highest total**
+  switches the rule.
+- A page note lists totals whose newest reading is well below an earlier one (under three quarters,
+  and by at least 2 in of snow or 0.2 in of rain). Hovering shows the earlier reading, and the CSV
+  has it as `highest_reading`.
 - A PNS and an LSR for the same observation are counted once.
 - Shading is interpolated between reports. At a report it shows the reported amount unless Keep
   reported amounts is off. Terrain is ignored unless Terrain adjustment is on.
@@ -423,6 +451,7 @@ node --test        # Node 20.3 or newer; no packages to install
 | `js/map.js` | canvas map |
 | `js/viewport.js` | zooming and panning |
 | `js/towns.js` | Census towns: loading, search, distances and nearest reports |
+| `js/places.js` | positions for statement rows that give only a place name |
 | `data/` | office list, regions, map backgrounds and town lists |
 | `tools/build_towns.py` | rebuilds `data/towns` |
 | `tools/build_mapdata.py` | rebuilds the office list and office map backgrounds |

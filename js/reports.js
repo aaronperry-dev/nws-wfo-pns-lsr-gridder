@@ -93,11 +93,11 @@ export function sourceGroup(source) {
   const s = String(source || "").toUpperCase();
   if (/^MRMS/.test(s)) return "MRMS";
   if (/COCORAHS/.test(s)) return "CoCoRaHS";
-  if (/\bCO-?OP(A?B)?\b|COOPERATIVE/.test(s)) return "COOP";
+  if (/\bU?CO-?OP(A?B?C?)\b|COOPERATIVE/.test(s)) return "COOP";
   if (/SPOTTER/.test(s)) return "Trained spotter";
   if (/ASOS|AWOS|OFFICIAL|NWS (OFFICE|EMPLOYEE)/.test(s)) return "Official";
   // the networks of automatic stations that most wind reports come from
-  if (/MESONET|CWOP|RAWS|\bAWS\b|BUOY|C-?MAN|NWLON|\bNOS\b|SNOTEL|WEATHERFLOW|WEATHER STATION|HADS|APRS|EARTH.?NETWORKS|WEATHERXM|RAINWISE|MESO\b|NERRS|\bSCAN\b/.test(s)) return "Mesonet / automated";
+  if (/MESONET|CWOP|RAWS|\bAWS\b|BUOY|C-?MAN|NWLON|\bNOS\b|SNOTEL|WEATHERFLOW|WEATHER STATION|HADS|APRS|EARTH.?NETWORKS|WEATHERXM|RAINWISE|MESO\b|NERRS|\bSCAN\b|TEMPEST|WXFLOW|WXNET|DAVIS|NYSM|NJNET|VTRANS|MEDOT|WEATHERSTEM|MESOWEST|MESOTECH|URBANET|USGS|\bCRN\b|NDBC|MARITIME|SYNOP|AIRNOW/.test(s)) return "Mesonet / automated";
   if (/PUBLIC|MEDIA|SOCIAL|HAM|AMATEUR/.test(s)) return "Public";
   return "Other / not given";
 }
@@ -121,6 +121,8 @@ export function splitProducts(text) {
 
 const STATES = ("Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming|District of Columbia|Puerto Rico").split("|");
 const STATE_NAMES = new RegExp(`^(${STATES.join("|")})$`, "i");
+const CODES = "AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC PR".split(" ");
+const stateCode = name => CODES[STATES.findIndex(s => s.toLowerCase() === name.toLowerCase())] || "";
 
 const SMALL_WORDS = new Set("a an and as at but by for in nor of on or per the to via vs".split(" "));
 const ABBREVIATIONS = new Set(("nws noaa wfo am pm est edt cst cdt mst mdt pst pdt akst akdt hst chst utc " +
@@ -229,6 +231,8 @@ function metadataReports(lines, timeZone) {
 // "Location   Amount  Time/Date   [Provider]  Lat/Lon"
 const TIMED_ROW = /^\s*(\S.*?)\s{2,}(?:[EMU]\s+)?(T|TRACE|\d*\.?\d+)(?:\s*(IN|INCH|INCHES|MPH|KTS?|KNOTS?))?\s+(\d{1,2})(\d\d)\s*([AP])M\s+(\d{1,2})\/(\d{1,2})\b(.*?)(\d{1,2}\.\d+)\s*([NS])\s*\/\s*(\d{1,3}\.\d+)\s*([EW])/i;
 // "Location   M 1.8   24   43.62N   84.05W"
+// "Location   1.66 Inch 0427 PM 12/07   Provider": some offices print no coordinates at all
+const NAMED_ROW = /^\s*(\S.*?)\s{2,}(?:[EMU]\s+)?(T|TRACE|\d*\.?\d+)\s*(IN|INCH|INCHES|MPH|KTS?|KNOTS?)\s+(\d{1,2})(\d\d)\s*([AP])M\s+(\d{1,2})\/(\d{1,2})\b(.*)$/i;
 const PLAIN_ROW = /^\s*(\S.*?)\s{2,}(?:[EMU]\s+)?(T|TRACE|\d*\.?\d+)(?:\s+(\d{1,3}))?\s{2,}(\d{1,2}\.\d+)\s*([NS])\s+(\d{1,3}\.\d+)\s*([EW])\s*$/i;
 
 /**
@@ -246,8 +250,18 @@ function titleElement(title) {
   return /RAIN|PRECIP/.test(title) ? "precip" : null;
 }
 
-/** Rows of printed tables that give coordinates, for statements with no metadata block. */
-function tableReports(lines, info, timeZone) {
+/** The time of a table row's "0427 PM 12/07", in the year the statement was issued. */
+function rowTime(info, [hour, minute, half, month, day], timeZone) {
+  if (!info.local) return null;
+  const year = info.local.year - (+month === 12 && info.local.month === 1 ? 1 : 0);
+  return zonedToUtc(year, +month, +day, (+hour % 12) + (half.toUpperCase() === "P" ? 12 : 0), +minute, timeZone);
+}
+
+/**
+ * Rows of printed tables, for statements with no metadata block. Rows without coordinates go
+ * into `named`, to be placed by their place names (see placeByName in places.js).
+ */
+function tableReports(lines, info, timeZone, named) {
   const found = [];
   let title = "", state = "", county = "";
   for (const line of lines) {
@@ -256,6 +270,19 @@ function tableReports(lines, info, timeZone) {
     if (dotted && / (County|Parish|Borough)$/i.test(dotted[1])) { county = dotted[1].replace(/ (County|Parish|Borough)$/i, ""); continue; }
     const timed = TIMED_ROW.exec(line);
     const plain = timed ? null : PLAIN_ROW.exec(line);
+    const bare = timed || plain ? null : NAMED_ROW.exec(line);
+    if (bare && !/\d\.\d+\s*[NS]\b/.test(bare[9])) {
+      const element = titleElement(title);
+      if (!element) continue;
+      const wind = ELEMENTS[element].unit === "mph";
+      if (!wind && !/^in/i.test(bare[3])) continue;
+      const value = wind ? inUnit(element, amount(bare[2]), bare[3]) : amount(bare[2]);
+      const time = rowTime(info, bare.slice(4, 9), timeZone);
+      if (value === null || time === null) continue;
+      named.push({ element, value, name: properName(bare[1]), state: stateCode(state), county,
+                   source: bare[9].trim(), time, period: "", group: `${state}|${county}` });
+      continue;
+    }
     if (!timed && !plain) {
       if (/(REPORTS?|TOTALS?)\b/i.test(text) && /SNOW|RAIN|PRECIP|SLEET|ICE|FREEZ|WIND|CHILL|TEMP|GUST/i.test(text)) {
         title = text.toUpperCase();
@@ -282,12 +309,7 @@ function tableReports(lines, info, timeZone) {
       lat = +timed[10] * (timed[11].toUpperCase() === "S" ? -1 : 1);
       lon = +timed[12] * (timed[13].toUpperCase() === "W" ? -1 : 1);
       source = timed[9].trim();
-      if (!info.local) continue;
-      const month = +timed[7];
-      let year = info.local.year;
-      if (month === 12 && info.local.month === 1) year -= 1;
-      const hour = (+timed[4] % 12) + (timed[6].toUpperCase() === "P" ? 12 : 0);
-      time = zonedToUtc(year, month, +timed[8], hour, +timed[5], timeZone);
+      time = rowTime(info, timed.slice(4, 9), timeZone);
     } else {
       value = amount(plain[2]);
       lat = +plain[4] * (plain[5].toUpperCase() === "S" ? -1 : 1);
@@ -302,19 +324,19 @@ function tableReports(lines, info, timeZone) {
   return found;
 }
 
-/** All mappable reports in one PNS product. */
+/** All reports in one PNS product: those with coordinates, and `named` ones without. */
 export function parsePns(text, timeZone) {
   const info = productInfo(text);
   const lines = text.split("\n");
   const hasBlock = lines.some(l => /\*\*\s*METADATA\s*\*\*/i.test(l));
-  let reports = hasBlock ? metadataReports(lines, timeZone) : [];
-  if (!reports.length && !hasBlock) reports = tableReports(lines, info, timeZone);
-  for (const r of reports) {
+  const named = [];
+  const reports = hasBlock ? metadataReports(lines, timeZone) : tableReports(lines, info, timeZone, named);
+  for (const r of [...reports, ...named]) {
     r.kind = "PNS";
     r.productId = info.id;
     r.issued = info.issued ?? r.time;
   }
-  return { info, reports, hasBlock };
+  return { info, reports, named, hasBlock };
 }
 
 // ------------------------------------------------------------------ LSR
@@ -357,56 +379,128 @@ function kilometres(a, b) {
 const nameKey = name => name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const readingKey = r => `${r.kind}|${r.time}`;
 
-// storm reports round coordinates to 0.01 degree, so the same place can sit about a km apart
-function samePlace(place, report) {
-  const { readings } = place;
-  for (const r of readings.values()) {
-    if (kilometres(r, report) < (nameKey(r.name) === nameKey(report.name) ? 3 : 0.15)) return true;
+// Listings that are one station: the same surveyed point (within 150 m); the same name within 3 km; the same
+// reading (time and amount) within 1.5 km, however named; or a storm report whose rounded position
+// is that of a statement's station, as storm reports rename stations. For totals, where the newest
+// reading replaces older ones, a shared name does not join different kinds of observer: those are
+// two gauges somewhere in one town.
+const ONE = { name: 3, point: 0.15, reading: 1.5, rounding: 0.0051 };
+
+/** What kind of observer a source is: a CoCoRaHS gauge and a spotter in one town are two. */
+function observer(source) {
+  if (!source) return "";
+  const group = sourceGroup(source);
+  return ["CoCoRaHS", "COOP", "Official", "Mesonet / automated"].includes(group) ? group : "person";
+}
+
+// storm reports round their positions, and one worked out from a place name is shared by all of that name
+const surveyed = r => r.kind !== "LSR" && !r.approx;
+
+/** Groups of `reports` that come from one station, in the order the stations first appear. */
+function stations(reports, total) {
+  const cells = new Map();                    // 0.05 degree bins, to avoid comparing every pair
+  const links = [];                           // [strength, km, i, j]
+  reports.forEach((r, j) => {
+    const y = Math.floor(r.lat * 20), x = Math.floor(r.lon * 20), name = nameKey(r.name);
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        for (const i of cells.get(`${y + dy},${x + dx}`) || []) {
+          const other = reports[i], apart = kilometres(other, r);
+          if (apart < ONE.point) links.push([0, apart, i, j]);
+          else if (apart < ONE.name && nameKey(other.name) === name) links.push([1, apart, i, j]);
+          if (apart < ONE.reading && other.time === r.time && Math.abs(other.value - r.value) < 0.005) {
+            links.push([2, apart, i, j]);
+          }
+        }
+      }
+    }
+    const key = `${y},${x}`;
+    if (!cells.has(key)) cells.set(key, []);
+    cells.get(key).push(j);
+  });
+
+  // join the surest links first, so the result does not depend on the order of the statements
+  const parent = reports.map((_, i) => i);
+  const root = i => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
+  const group = reports.map(r => ({ members: [r], listed: new Set(r.productId ? [r.productId] : []),
+                                    observers: new Set([observer(r.source)].filter(Boolean)) }));
+  const within = (a, b) => [...a].every(o => b.has(o));
+  const alike = (a, b) => !total || within(group[a].observers, group[b].observers) || within(group[b].observers, group[a].observers);
+  const apart = (a, b) => ![...group[b].listed].some(id => group[a].listed.has(id));
+  const join = (a, b) => {
+    parent[b] = a;
+    group[a].members.push(...group[b].members);
+    for (const id of group[b].listed) group[a].listed.add(id);
+    for (const o of group[b].observers) group[a].observers.add(o);
+  };
+  for (const [strength, , i, j] of links.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2] || a[3] - b[3])) {
+    const a = root(i), b = root(j);
+    if (a === b) continue;
+    // two names with the same reading in one statement are two neighbours, not one station
+    const exactly = strength === 0 && surveyed(reports[i]) && surveyed(reports[j]);
+    if (exactly || (strength === 2 ? apart(a, b) : alike(a, b))) join(a, b);
   }
-  // An LSR often renames a PNS observer ("2 E Auburn" for "Auburn 1.8 E"), so also match across
-  // the two report types on identical time and amount close by, one of each type at most.
-  if (readings.has(readingKey(report))) return false;
-  for (const r of readings.values()) {
-    if (r.kind !== report.kind && r.time === report.time && Math.abs(r.value - report.value) < 0.005
-        && kilometres(r, report) < 1.5) return true;
+
+  // a station known only from storm reports, whose position is a statement station's rounded off
+  const roots = () => reports.map((_, i) => i).filter(i => root(i) === i);
+  const statements = new Map();               // 0.01 degree bins of the statement stations
+  const bin = (lat, lon) => `${Math.round(lat * 100)},${Math.round(lon * 100)}`;
+  for (const k of roots()) {
+    const station = group[k].members.find(r => r.kind === "PNS");
+    if (!station) continue;
+    const key = bin(station.lat, station.lon);
+    if (!statements.has(key)) statements.set(key, []);
+    statements.get(key).push({ k, station });
   }
-  return false;
+  for (const k of roots()) {
+    const mine = group[k].members;
+    if (!mine.every(r => r.kind === "LSR")) continue;
+    const [r] = mine, fits = [];
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        for (const { k: to, station } of statements.get(bin(r.lat + dy / 100, r.lon + dx / 100)) || []) {
+          if (Math.abs(station.lat - r.lat) < ONE.rounding && Math.abs(station.lon - r.lon) < ONE.rounding) fits.push(to);
+        }
+      }
+    }
+    if (fits.length !== 1) continue;           // two candidates: no telling which it is
+    const to = root(fits[0]);
+    // different amounts at the same moment are different gauges
+    const clash = mine.some(a => group[to].members.some(b => a.time === b.time && Math.abs(a.value - b.value) >= 0.005));
+    if (to !== k && !clash && alike(to, k) && apart(to, k)) join(to, k);
+  }
+
+  return roots().map(k => group[k].members.sort((a, b) => a.issued - b.issued || a.value - b.value));
 }
 
 /**
- * One value per location for one element. A reissued report (same place, type and observation
- * time) replaces the earlier one; the location then shows its largest value. Values are
- * never added together, because storm reports are usually running totals.
+ * One value per location for one element. Listings of one station are joined however they are
+ * named (see `stations`), and a reissued report (same type and observation time) replaces the
+ * earlier one. A running total (snow, rain, snow depth) then shows its most recent observation;
+ * wind shows its highest, as a peak is not replaced by a later lull. Values are never added
+ * together.
  */
-export function combine(reports) {
-  const places = [];
-  const cells = new Map();                    // 0.05 degree bins, to avoid comparing every pair
+export function combine(reports, { highest = false } = {}) {
   // by issuance, and within one product the larger value last so that it is the one kept
   const ordered = [...reports].sort((a, b) => a.issued - b.issued || a.value - b.value);
-  for (const report of ordered) {
-    const i = Math.floor(report.lat * 20), j = Math.floor(report.lon * 20);
-    let place = null;
-    for (let di = -1; di <= 1 && !place; di++) {
-      for (let dj = -1; dj <= 1 && !place; dj++) {
-        place = (cells.get(`${i + di},${j + dj}`) || []).find(p => samePlace(p, report)) || null;
-      }
-    }
-    if (!place) {
-      place = { first: report, readings: new Map() };
-      places.push(place);
-      const key = `${i},${j}`;
-      if (!cells.has(key)) cells.set(key, []);
-      cells.get(key).push(place);
-    }
-    place.readings.set(readingKey(report), report);  // later issuance wins
-  }
-  return places.map(({ first, readings }) => {
+  const total = ELEMENTS[ordered[0]?.element]?.total ?? true;
+  return stations(ordered, total).map(group => {
+    const readings = new Map();
+    for (const r of group) readings.set(readingKey(r), r);          // later issuance wins
     const list = [...readings.values()];
-    const best = list.reduce((a, b) => (b.value > a.value || (b.value === a.value && b.time > a.time) ? b : a));
-    const exact = list.find(r => r.kind === "PNS") || best;   // PNS names and coordinates are more precise
-    return { ...best, name: exact.name, lat: exact.lat, lon: exact.lon, source: best.source || exact.source,
+    const newer = (a, b) => b.time - a.time || b.issued - a.issued || b.value - a.value;
+    const larger = (a, b) => b.value - a.value || newer(a, b);
+    const pick = by => list.reduce((a, b) => (by(a, b) > 0 ? b : a));
+    const latest = pick(newer), best = total && !highest ? latest : pick(larger);
+    // PNS names and coordinates are more precise, unless the position was worked out from the name
+    const exact = list.find(r => r.kind === "PNS" && !r.approx) || list.find(r => !r.approx) || best;
+    const first = group[0];
+    return { ...best, name: exact.name, lat: exact.lat, lon: exact.lon, approx: Boolean(exact.approx),
+             source: best.source || exact.source,
              key: `${nameKey(first.name)}|${first.lat.toFixed(3)}|${first.lon.toFixed(3)}`,
              count: new Set(list.map(r => r.time)).size,
+             newest: latest.value,
+             most: Math.max(...list.map(r => r.value)),
              last: Math.max(...list.map(r => r.time)) };
   });
 }
@@ -486,6 +580,18 @@ export function reportsUsed(kinds, rows) {
   return `NWS ${products} reports${names.length ? `: ${names.join(", ")}` : ""}`;
 }
 
+// how far below an earlier reading the newest total must be to be worth a look
+const FELL = { share: 0.75, snow: 2, precip: 0.2 };
+
+/**
+ * Locations (rows from combine) whose newest total is well below one they gave earlier, largest
+ * drop first. A running total should not fall, so such a reading may cover a shorter time.
+ * Snow depth is left alone, as settling and melting lower it.
+ */
+export const fallenTotals = (rows, element) => (FELL[element] === undefined ? [] : rows
+  .filter(r => r.newest < FELL.share * r.most && r.most - r.newest >= FELL[element])
+  .sort((a, b) => b.most - b.newest - (a.most - a.newest)));
+
 /** Reports of one element inside the window, from the chosen kinds and observer groups. */
 export function select(reports, { element, from, to, groups }) {
   return reports.filter(r => r.element === element && r.time >= from && r.time < to
@@ -520,9 +626,11 @@ export function toCsv(rows, timeZone, unit = "in") {
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const head = ["location", "county", "state", `amount_${unit}`, "trace", "observed_local", "observer",
-                "report_type", "latitude", "longitude", "reports_at_location", "product_id"];
+                "report_type", "latitude", "longitude", "reports_at_location", "product_id", "position_approximate",
+                `highest_reading_${unit}`];
   return [head.join(",")].concat(rows.map(r => [
     r.name, r.county, r.state, r.value <= TRACE && r.value > 0 ? 0 : r.value,
     r.value <= TRACE && r.value > 0 ? "T" : "", when.format(shownTime(r)), r.source, r.kind,
-    r.lat, r.lon, r.count, r.productId].map(cell).join(","))).join("\n") + "\n";
+    r.lat, r.lon, r.count, r.productId, r.approx ? "yes" : "",
+    r.most > r.value && r.most > TRACE ? r.most : ""].map(cell).join(","))).join("\n") + "\n";
 }

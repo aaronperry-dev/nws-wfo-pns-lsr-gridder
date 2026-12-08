@@ -6,9 +6,10 @@ import { drawMap, spotAt, valueIn, mapBox, probe, stationsFor } from "./map.js";
 import { HOUR, LATENCY, SOURCE as MRMS_NAME, accumulate, blockKm, domainOf, locator, matchPeriod, period as mrmsPeriod, reportsEnd, sampler as mrmsSampler, shareAt, toReports } from "./mrms.js";
 import { SOURCE as NSA_NAME, cellsIn, endTimes, sampler as nsaSampler, stampOf, timeOf, total as nsaTotal } from "./nsa.js";
 import { loadTerrain } from "./terrain.js";
+import { placeByName } from "./places.js";
 import { findTowns, insideTest, nameSpot, nearestReports, townsIn } from "./towns.js";
 import { zoomControls, zoomOf } from "./viewport.js";
-import { ELEMENTS, GROUPS, TRACE, UNITS, combine, earlyReadings, hasTotals, isoTime, reportsUsed, openingElement, partialReports, select, shownTime, showAmount, sourceGroup, toCsv, zonedToUtc, titleCase } from "./reports.js";
+import { ELEMENTS, GROUPS, TRACE, UNITS, combine, earlyReadings, fallenTotals, hasTotals, isoTime, reportsUsed, openingElement, partialReports, select, shownTime, showAmount, sourceGroup, toCsv, zonedToUtc, titleCase } from "./reports.js";
 
 const MANY_VALUES = 700;         // locations above which values start switched off
 const TABLE_ROWS = 400;
@@ -219,6 +220,28 @@ async function loadMrms(area, query, base, signal, progress) {
   return { reports: toReports(total, await locatorFor(area, base), area.id), late: span.late, km, total };
 }
 
+/**
+ * Positions for the statement rows that give only a place name, office by office. Reports that
+ * already have coordinates lend theirs to rows of the same name. Counts go on each statement.
+ */
+async function placeStatements({ named, products }, area, known) {
+  const [west, south, east, north] = area.bounds;
+  const towns = await townsIn([west - 0.5, south - 0.5, east + 0.5, north + 0.5]);
+  const all = [];
+  for (const office of new Set(named.map(r => r.office))) {
+    const where = locator({ outline: (await loadFile(`data/map/${office}.json`)).area });
+    const mine = named.filter(r => r.office === office);
+    for (const id of new Set(mine.map(r => r.productId))) {
+      const { placed, lost } = placeByName(mine.filter(r => r.productId === id),
+        { towns, known, near: p => where(p.lon, p.lat, 0.3, 0.3) !== null });
+      const product = products.find(p => p.id === id);
+      if (product) Object.assign(product, { byName: placed.filter(r => r.approx).length, lost });
+      all.push(...placed);
+    }
+  }
+  return all;
+}
+
 /** Which places belong to a search: inside its states, or its offices' outlines. */
 async function locatorFor(area, base) {
   if (!area.states) return locator({ outline: base.area });
@@ -334,7 +357,24 @@ async function search() {
       for (const r of result.reports) if (keep(r)) reports.push(r);
     }
 
-    if (pns && !pns.error && pns.products.length && !pns.reports.length) {
+    // some offices print place names without coordinates
+    let byName = 0;
+    if (pns && !pns.error && pns.named.length) {
+      try {
+        const placed = (await placeStatements(pns, area, reports)).filter(keep);
+        byName = placed.length;
+        reports.push(...placed);
+        for (const product of pns.products) {
+          const mine = placed.filter(r => r.productId === product.id);
+          product.mapped += mine.filter(r => r.time >= window_.from && r.time < window_.to).length;
+        }
+      } catch (error) {
+        notes.push([`${pns.named.length} reports without coordinates are left out: ${error.message}.`, "error"]);
+      }
+      if (controller !== running) return;
+    }
+
+    if (pns && !pns.error && pns.products.length && !pns.reports.length && !byName) {
       notes.push(["These statements give no coordinates this page can read, so PNS adds nothing to the map."
         + (query.source === "pns" ? " Try LSR reports." : "")]);
     }
@@ -514,7 +554,8 @@ function renderPoint() {
     for (const { row, miles, dir } of nearestReports(used(), spot)) {
       const item = node("li");
       item.append(node("b", amountText(row.value)), ` · ${miles < 0.1 ? "here" : `${miles.toFixed(miles < 10 ? 1 : 0)} mi ${dir}`} · ${row.name}`,
-        node("small", [row.source || row.kind, when(row.time, data.office.tz), row.period && `${row.period} total`].filter(Boolean).join(" · ")));
+        node("small", [row.source || row.kind, when(row.time, data.office.tz), row.period && `${row.period} total`,
+          row.approx && "position approximate"].filter(Boolean).join(" · ")));
       list.append(item);
     }
     if (list.children.length) lines.push(node("h3", "Nearest Reports"), list);
@@ -788,7 +829,8 @@ function heading(background) {
   const shaded = $("shading").checked, points = used();
   const kinds = new Set(data.reports.filter(r => r.element === element && r.time >= w.from && r.time < w.to
     && groups.has(sourceGroup(r.source))).map(r => r.kind));
-  const reports = reportsUsed(kinds, points);
+  const rough = points.filter(p => p.approx).length;
+  const reports = reportsUsed(kinds, points) + (rough ? ` (${rough} positioned from place names)` : "");
   let time;
   if (background) time = span(background.from, background.to, tz);
   else {
@@ -836,6 +878,20 @@ function rainBetween(from, to) {
  * how much fell in between, and nothing is said when that is next to none. Without it no MRMS
  * files are fetched, so the warning goes by the reading times alone.
  */
+/** Totals whose newest reading is well below an earlier one: the newest is used, so say where. */
+function renderFallen() {
+  const line = $("fellnote"), fell = element && !isMrms() && !data.nsa ? fallenTotals(used(), element) : [];
+  const highest = $("highest").checked;
+  line.hidden = !fell.length;
+  $("highestrow").hidden = !element || isMrms() || Boolean(data.nsa) || !ELEMENTS[element].total || !(fell.length || highest);
+  if (!fell.length) return;
+  const each = r => `${r.name} ${amountText(r.most)} → ${amountText(r.newest)}`;
+  line.textContent = `Newest reading well below an earlier one at ${fell.length} ${fell.length === 1 ? "location" : "locations"}: `
+    + `${fell.slice(0, 4).map(each).join("; ")}${fell.length > 4 ? `; and ${fell.length - 4} more` : ""}. `
+    + (highest ? "The highest is mapped."
+      : "The newest is mapped, but it may cover a shorter time or a later storm: check your dates, or tick the box below.");
+}
+
 function renderTiming() {
   const line = $("timenote"), reports = used();
   const mix = element === "precip" && !isMrms() ? earlyReadings(reports) : null;
@@ -905,6 +961,7 @@ function render() {
   markEarly();
   renderMap();
   renderTiming();
+  renderFallen();
   renderPoint();
   renderTowns();
   renderStats();
@@ -924,8 +981,9 @@ function render() {
 // ------------------------------------------------------------ analysis choices
 
 /** One row per place for an element, from the observers that are ticked. */
-const locations = name => remember(data.combined, `${name}|${[...groups].sort()}`,
-  () => combine(select(data.reports, { element: name, from: data.window.from, to: data.window.to, groups })));
+const locations = name => remember(data.combined, `${name}|${[...groups].sort()}|${$("highest").checked}`,
+  () => combine(select(data.reports, { element: name, from: data.window.from, to: data.window.to, groups }),
+                { highest: $("highest").checked }));
 
 /** The value for `key`, worked out only the first time. */
 function remember(map, key, work) {
@@ -1062,7 +1120,7 @@ function officeTrends(offices, cell) {
   return `Terrain is fitted for each office separately, in ${UNITS[unitOf()].word} per 100 m of elevation. `
     + (used.length ? `Applied: ${slopes}. ` : "Applied nowhere. ")
     + (zero.length ? `Not told apart from zero: ${named(zero)}. ` : "")
-    + (thin.length ? `Too few or too level reports to fit: ${named(thin)}. ` : "")
+    + (thin.length ? `Too few or too level to fit (it takes 20 reports): ${thin.length > 8 ? named(thin) : thin.map(o => `${o.id} with ${o.n}`).join(", ")}. ` : "")
     + (used.length ? `Nothing is extrapolated above an office's highest report. Grid spacing ${cell.toFixed(1)} km.` : "");
 }
 
@@ -1136,7 +1194,8 @@ function renderProducts() {
     } else item.append(node("span", headline));
     const issued = p.issued ? `Issued ${when(p.issued, data.office.tz)}` : "Issue time not read";
     const from = data.area.offices.length > 1 ? `${p.office} · ` : "";
-    item.append(node("small", `${from}${issued} · ${p.mapped ? `${p.mapped} reports in the window` : "no reports mapped from it"}`));
+    const how = (p.byName ? `, ${p.byName} positioned from place names` : "") + (p.lost ? `, ${p.lost} names not found` : "");
+    item.append(node("small", `${from}${issued} · ${p.mapped ? `${p.mapped} reports in the window` : "no reports mapped from it"}${how}`));
     return item;
   });
   if (ordered.length > STATEMENTS) items.push(node("li", `${ordered.length - STATEMENTS} more statements not listed.`));
@@ -1181,7 +1240,12 @@ function renderTable() {
       link.rel = "noopener";
       from.append(link);
     } else from.textContent = r.kind;
-    tr.append(value, node("td", r.name), node("td", r.county), node("td", r.state),
+    const place = node("td", r.name);
+    if (r.approx) {
+      place.append(node("small", " ≈"));
+      place.title = "Position approximate, from the place name";
+    }
+    tr.append(value, place, node("td", r.county), node("td", r.state),
               node("td", when(shownTime(r), data.office.tz)), node("td", r.source || "—"), from);
     if (r.remark) tr.title = r.remark;
     return tr;
@@ -1214,7 +1278,9 @@ function describe(at) {
     }
     return `${p.name}: ${amountText(p.value)} · ${when(p.time, data.office.tz)} · ${p.source || p.kind}`
       + (p.period ? ` · ${p.period} total` : "") + (at.best.out ? " · left out" : "")
-      + (p.estimated ? " · estimated" : "") + (p.early ? " · set aside as partial, not used" : "") + samePixel(at.here.filter(o => o.key !== p.key));
+      + (p.most > p.value && ELEMENTS[element].total ? ` · newest reading; earlier ${amountText(p.most)}` : "")
+      + (p.newest < p.value && ELEMENTS[element].total ? ` · highest reading; newest ${amountText(p.newest)}` : "")
+      + (p.estimated ? " · estimated" : "") + (p.approx ? " · position approximate, from the place name" : "") + (p.early ? " · set aside as partial, not used" : "") + samePixel(at.here.filter(o => o.key !== p.key));
   }
   if (at.estimate !== null && $("shading").checked) {
     const places = ELEMENTS[element].places, unit = unitOf();
@@ -1358,7 +1424,7 @@ async function start() {
     show: next => { zoom = next; renderMap(); },
     zoomIn: $("zoomin"), zoomOut: $("zoomout"), reset: $("zoomreset"),
   });
-  for (const id of ["extent", "smooth", "shading", "clip", "keep", "complete", "method", "terrain", "fine", "background", "bghours", "bgend"]) {
+  for (const id of ["extent", "smooth", "shading", "clip", "keep", "complete", "method", "terrain", "fine", "background", "bghours", "bgend", "highest"]) {
     $(id).onchange = render;
   }
   $("extent").onchange = () => { zoom = null; render(); };      // a different full map

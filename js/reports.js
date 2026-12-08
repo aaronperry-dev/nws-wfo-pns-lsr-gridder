@@ -186,13 +186,14 @@ export function pnsElement(kind, note = "") {
 
 const properName = s => s.replace(/\s+/g, " ").trim();
 
-/** Rows of the machine-readable block: date,time,state,county,town,[miles],[dir],lat,lon,type,value,unit,source,note */
+/**
+ * Rows of the machine-readable block: date,time,state,county,town,[miles],[dir],lat,lon,type,value,unit,source,note
+ * Some rows open with a colon and some statements leave it off, so a row is known by its date.
+ */
 function metadataReports(lines, timeZone) {
   const found = [];
   for (const raw of lines) {
-    const line = raw.trim();
-    if (!line.startsWith(":")) continue;
-    const f = line.slice(1).split(",").map(s => s.trim());
+    const f = raw.trim().replace(/^:/, "").split(",").map(s => s.trim());
     // place names can hold commas, so locate the latitude/longitude pair first
     let at = -1;
     for (let i = 4; i + 4 < f.length; i++) {
@@ -213,7 +214,8 @@ function metadataReports(lines, timeZone) {
     if (place.length >= 3 && /^[\d.]+$/.test(place[place.length - 2]) && /^[NSEW]{1,3}$/.test(place[place.length - 1])) {
       name = `${place[place.length - 2]} ${place[place.length - 1]} ${place.slice(0, -2).join(", ")}`;
     }
-    name = properName(name.replace(/^null\s+/i, ""));
+    // a station can be listed with coordinates and no name
+    name = properName(name.replace(/^null\s+/i, "")) || (f[3] ? `${f[3]} County` : "Unnamed");
     const hour = (+clock[1] % 12) + (clock[3].toUpperCase() === "P" ? 12 : 0);
     const hours = /_(\d+)$/.exec(kind);
     const source = /^(null)?$/i.test(f[at + 5] || "") ? "" : f[at + 5];

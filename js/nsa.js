@@ -82,17 +82,19 @@ export function plan(index, from, to) {
 /**
  * The period of the analysis that goes with a storm's snowfall reports, on 6 hour marks: from the
  * storm's start (`start`), or the `hours` before its end if given, to when the reports' totals were
- * complete (`end`). An end the site has no analysis for yet is moved back to the newest it can make up.
- * Returns {from, to, files, short}, `short` when it was moved back, or null when there is nothing.
+ * complete (`end`). When the storm is younger than the period the reports themselves state (`stated`
+ * hours), it reaches back that far, as they do. An end the site has no analysis for yet is moved back to the newest it can make up.
+ * Returns {from, to, files, short, back}, `short` when the end was moved back and `back` when the start
+ * was, or null when there is nothing.
  */
-export function backgroundPeriod(index, { start, end, hours = 0 }) {
+export function backgroundPeriod(index, { start, end, hours = 0, stated = 0 }) {
   const near = ms => Math.round(ms / SIX) * SIX;
   const wanted = Math.max(near(end), hours ? 0 : near(start) + SIX);
   for (let to = wanted; to > wanted - 4 * 24 * HOUR; to -= SIX) {
-    const from = hours ? to - hours * HOUR : near(start);
+    const from = hours ? to - hours * HOUR : Math.min(near(start), to - stated * HOUR);
     if (to <= from) return null;
     const files = plan(index, from, to);
-    if (files) return { from, to, files, short: to < wanted };
+    if (files) return { from, to, files, short: to < wanted, back: !hours && from < near(start) };
   }
   return null;
 }
@@ -103,6 +105,48 @@ export async function sumOf(index, files, get) {
   const sum = grids[0];
   for (const other of grids.slice(1)) for (let i = 0; i < sum.length; i++) sum[i] += other[i];
   return sum;
+}
+
+/**
+ * The analysis with its false edge cells mended. Cells beside a gap (the Canadian border, the coast) can
+ * hold several times what the cells just inside have. Such a cell, more than twice the middle value
+ * of the inner cells within two of it and an inch over, takes that value. Returns {inches, mended}.
+ */
+export function mendEdges({ nx, ny }, inches) {
+  const out = inches.slice(), gap = k => inches[k] !== inches[k];
+  const edge = (i, j) => {
+    for (let b = Math.max(0, j - 1); b <= Math.min(ny - 1, j + 1); b++) {
+      for (let a = Math.max(0, i - 1); a <= Math.min(nx - 1, i + 1); a++) if (gap(b * nx + a)) return true;
+    }
+    return false;
+  };
+  let mended = 0;
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++) {
+      const v = inches[j * nx + i];
+      if (!(v > 1) || !edge(i, j)) continue;          // no value, or too little to stand an inch over anything
+      const inner = [];
+      for (let b = Math.max(0, j - 2); b <= Math.min(ny - 1, j + 2); b++) {
+        for (let a = Math.max(0, i - 2); a <= Math.min(nx - 1, i + 2); a++) if (!gap(b * nx + a) && !edge(a, b)) inner.push(inches[b * nx + a]);
+      }
+      if (inner.length < 3) continue;
+      const middle = inner.sort((x, y) => x - y)[inner.length >> 1];
+      if (v > 2 * middle + 1) { out[j * nx + i] = middle; mended++; }
+    }
+  }
+  return { inches: out, mended };
+}
+
+/**
+ * How long most reports' amounts cover, when enough of them say: {hours, count}, or null. A statement's
+ * table can say it ("24 h") and so can a storm report's remark.
+ */
+export function statedPeriod(reports) {
+  const said = reports.map(r => Number(/^(\d+) h$/.exec(r.period || "")?.[1]
+    ?? /period of the snow report was (\d+) hours?/i.exec(r.remark || "")?.[1])).filter(h => h >= 6 && h <= 72);
+  if (said.length < 3 || said.length < reports.length / 3) return null;
+  const hours = Math.round(said.sort((a, b) => a - b)[said.length >> 1] / 6) * 6;
+  return { hours, count: said.filter(h => Math.round(h / 6) * 6 === hours).length };
 }
 
 /** (lat, lon) -> inches, bilinear between cell middles, NaN off the grid or with no analysis. */

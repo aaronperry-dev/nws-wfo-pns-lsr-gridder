@@ -176,6 +176,13 @@ does not leave a single odd cell.
   reports had been taken, both to the nearest 6 hour mark NOHRSC uses (00, 06, 12 and 18 UTC). The line
   under the checkbox says what was used and how the analysis compares with the reports. Another length
   or ending time can be chosen beside it.
+- **Young storms.** Most morning totals cover 24 hours, which can begin before the storm's start date.
+  When at least a third of the reports state a period and it is longer than the storm so far, *Automatic* starts that far
+  back, and the page says so. It never shortens the period.
+- **Border cells.** NOHRSC's file can have several times too much snow in single cells along the Canadian border
+  (5.7 in beside 1.5 in on the St. Lawrence, 21 December 2026). A cell beside a gap in the analysis that is
+  more than twice the middle value of the cells just inside, plus an inch, takes that value. This is
+  done for the background only. **NOHRSC snowfall (NSA) only** maps stay as published.
 - **Which files.** The fewest published files that fit are added, such as 6 h + 24 h for 30 hours. NOHRSC's 24
   and 48 hour files are not the sum of its 6 hour ones: for the 24 hours to 00 UTC on 17 December 2026
   they differed by 0.8 in on average in the Northeast.

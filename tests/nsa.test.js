@@ -127,3 +127,30 @@ test("a report takes the analysis's place, and far from reports the analysis sta
   assert.ok(Math.abs(here(20, 50) - 8) < 0.05, `${here(20, 50)}`);
   assert.equal(here(150, 50), 5);
 });
+
+test("a young storm's background reaches back as far as its reports do, and an older one's is not cut", () => {
+  const day = Array.from({ length: 5 }, () => ({ period: "24 h" })), lsr = { period: "", remark: "The period of the Snow report was 24 hours. Elevation: 1762" };
+  assert.deepEqual(N.statedPeriod([...day, lsr, { period: "" }]), { hours: 24, count: 6 });
+  assert.equal(N.statedPeriod([...day, ...Array(20).fill({ period: "" })]), null);
+  assert.equal(N.statedPeriod([]), null);
+  const start = at(2026, 12, 17, 5), end = at(2026, 12, 17, 13);
+  const plain = N.backgroundPeriod(index, { start, end }), said = N.backgroundPeriod(index, { start, end, stated: 24 });
+  assert.deepEqual([plain.from, plain.back], [at(2026, 12, 17, 6), false]);
+  assert.deepEqual([said.from, said.to, said.back], [at(2026, 12, 16, 12), at(2026, 12, 17, 12), true]);
+  assert.equal(N.backgroundPeriod(index, { start: at(2026, 12, 15, 12), end, stated: 24 }).from, at(2026, 12, 15, 12));
+  // a length chosen by hand is kept
+  assert.equal(N.backgroundPeriod(index, { start, end, hours: 6, stated: 24 }).from, at(2026, 12, 17, 6));
+});
+
+test("false heavy cells beside a gap are mended; real ones stay", () => {
+  const nx = 8, ny = 6, grid = { nx, ny }, a = new Float32Array(nx * ny).fill(1.5);
+  for (let i = 0; i < nx; i++) a[i] = NaN;                 // Canada
+  a[nx + 3] = 5.7;                                         // at the border
+  a[nx + 5] = 2.4;                                         // at the border, but believable
+  a[4 * nx + 4] = 9;                                       // inland: a real peak
+  const { inches, mended } = N.mendEdges(grid, a);
+  assert.equal(mended, 1);
+  assert.equal(inches[nx + 3], 1.5);
+  assert.ok(Math.abs(inches[nx + 5] - 2.4) < 1e-6 && inches[4 * nx + 4] === 9 && Number.isNaN(inches[2]));
+  assert.ok(Math.abs(a[nx + 3] - 5.7) < 1e-6, "the original is left alone");
+});

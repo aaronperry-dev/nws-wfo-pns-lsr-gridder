@@ -5,7 +5,7 @@ import { RAMPS, shade } from "./grid.js";
 import { crossValidate } from "./analysis.js";
 import { drawMap, spotAt, valueIn, mapBox, probe, stationsFor } from "./map.js";
 import { HOUR, LATENCY, SOURCE as MRMS_NAME, accumulate, blockKm, domainOf, locator, matchPeriod, period as mrmsPeriod, reportsEnd, sampler as mrmsSampler, shareAt, toReports } from "./mrms.js";
-import { SOURCE as NSA_NAME, backgroundPeriod, cellsIn, endTimes, sampler as nsaSampler, stampOf, sumOf, timeOf, total as nsaTotal } from "./nsa.js";
+import { SOURCE as NSA_NAME, backgroundPeriod, cellsIn, endTimes, mendEdges, sampler as nsaSampler, stampOf, statedPeriod, sumOf, timeOf, total as nsaTotal } from "./nsa.js";
 import { loadTerrain } from "./terrain.js";
 import { placeByName } from "./places.js";
 import { airportsIn, byWater, extrasIn, nearby, only, placesIn, statesIn } from "./gazetteer.js";
@@ -822,9 +822,9 @@ const nsaFile = signal => async name => {
 
 /** The NOHRSC period for these snowfall reports (or, without any, for the storm dates). */
 function snowPeriod(reports) {
-  const { from, to } = data.window, choice = $("snowhours").value, chosen = $("snowend").value;
+  const { from, to } = data.window, choice = $("snowhours").value, chosen = $("snowend").value, said = statedPeriod(reports);
   const end = /^\d{10}$/.test(chosen) ? timeOf(chosen) : chosen === "newest" || !reports.length ? Math.min(to, Date.now()) : reportsEnd(reports);
-  return backgroundPeriod(nsaIndex, { start: from, end, hours: choice === "auto" ? 0 : Number(choice) });
+  return backgroundPeriod(nsaIndex, { start: from, end, hours: choice === "auto" ? 0 : Number(choice), stated: said?.hours ?? 0 });
 }
 
 /** The 6 hour marks the site holds between the storm's start and the end of its dates, newest first. */
@@ -839,7 +839,7 @@ function fillSnowEnds() {
 /** NOHRSC's analysis for the snowfall map: like backgroundFor, null until it is there. */
 function snowBackground() {
   const reports = used();
-  const key = JSON.stringify(["nsa", $("snowhours").value, $("snowend").value, reports.length ? reportsEnd(reports) : 0]);
+  const key = JSON.stringify(["nsa", $("snowhours").value, $("snowend").value, reports.length ? reportsEnd(reports) : 0, statedPeriod(reports)?.hours ?? 0]);
   if (data.snowbg?.key === key) {
     const got = data.snowbg.value;
     // the comparison follows the reports in use; the analysis itself does not
@@ -854,7 +854,7 @@ function snowBackground() {
     fillSnowEnds();
     const period = snowPeriod(reports);
     if (!period) throw new Error("this site holds no snowfall analysis for that period");
-    const inches = await sumOf(nsaIndex, period.files, nsaFile(running?.signal));
+    const { inches } = mendEdges(nsaIndex.grid, await sumOf(nsaIndex, period.files, nsaFile(running?.signal)));
     return { ...period, at: nsaSampler(nsaIndex.grid, inches), hours: (period.to - period.from) / HOUR,
              key: `nsa ${stampOf(period.from)} ${stampOf(period.to)} ${nsaIndex.updated}` };
   };
@@ -932,10 +932,11 @@ function renderBackground(background) {
 }
 
 /** Says which NOHRSC period is under the snowfall reports and how the two compare. */
-function renderSnowBackground(line, { from, to, hours, share, short, files }) {
-  const tz = data.office.tz, far = share !== null && (share < 0.7 || share > 1.4);
+function renderSnowBackground(line, { from, to, hours, share, short, back, files }) {
+  const said = back && statedPeriod(used()), tz = data.office.tz, far = share !== null && (share < 0.7 || share > 1.4);
   line.textContent = `NOHRSC ${hours} hour total, ${when(from, tz)} to ${when(to, tz, true)}`
     + ` (${files.map(f => `${f.hours} h`).join(" + ")}).`
+    + (said ? ` It starts before your storm date because ${said.count} of ${used().length} reports cover ${said.hours} hours.` : "")
     + (short ? " Later analyses are not on this site yet: they are copied every 6 hours." : "")
     + (share === null ? " There are no snowfall reports in use, so the map is NOHRSC’s analysis alone."
       : ` Reports take its place where there are any. At the report sites it holds ${Math.round(100 * share)}% of the reported total.`)

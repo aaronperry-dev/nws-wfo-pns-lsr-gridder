@@ -52,19 +52,33 @@ Examples: `?office=GYX&start=2026-02-22&end=2026-02-23&source=both`,
 
 ## Statements Without Coordinates
 
-Some offices (Caribou and, often, New York) print tables of place names such as `2 W Greenville`
-with no latitude or longitude. Those rows are positioned this way:
+Some offices, and some statements from offices that usually give coordinates, have no metadata block:
+only a table of place names such as `2 W Greenville` or `Logan AP`. The page finds each one's
+closest matching place by itself:
 
 1. A storm report or another statement with exactly the same name lends its coordinates.
-2. Otherwise the town is found in `data/towns`, inside or beside the issuing office's area, and the
-   distance and direction are applied. These are marked **approximate**: in the hover text, in the
-   report table (≈), in the CSV (`position_approximate`) and by a count in the map's heading.
-3. A row naming no town that can be found (a lake, a station or a mountain) is left out. The
-   statement list says how many.
+2. Otherwise the name is looked up among airport stations, Census towns, and USGS villages,
+   neighborhoods and townships, then summits, lakes, islands, parks and the like. The distance and
+   direction are then applied.
+3. The county the row is listed under decides between places of the same name. Under a heading with no
+   county, such as *Atlantic Ocean*, a place by the water is preferred.
+4. If the name is nowhere as written, it is tried without words such as *Center* or *Summit*, then as a
+   name cut short by the table's column or misspelled by one letter, then as a town's name inside a longer
+   one (`Greenville High School`). The last three only look in the row's own county.
+5. A name that still matches nothing, or that fits two places more than 25 miles apart equally well, is left
+   out. The statement list names those rows.
 
-Checked on 7 December 2026 against stations whose true coordinates are known (statements that
-print both), the typical position error was under 1 mile and nine in ten were within 3 miles. In
-steep country that can put a station at the wrong elevation.
+These positions are marked **approximate**: in the hover text, which says the place used, in the report
+table (≈), in the CSV (`position_approximate`, `position_from`) and by a count in the map's heading. The
+exception is an airport's own observation, which has the airport's position.
+
+Checked on 21 December 2026 against about 9,800 rows from 12 eastern offices whose statements print
+both a table and coordinates: 99% were placed, half within 0.6 mile of the true position and nine in ten
+within 1.5 miles. About 1 in 160 was more than 5 miles off. In steep country even a small error can put a
+station at the wrong elevation.
+
+**Adding a name.** If the statement list keeps naming a place it cannot find, add it to
+`data/places/extra.json` as `["Name", latitude, longitude, "ST", "County"]`.
 
 ## Looking Up a Town
 
@@ -430,6 +444,10 @@ Town names for the lookup and zoomed maps: US Census Bureau 2019 places, and in 
 and other states where towns govern, county subdivisions. Populations and town-centre positions come
 from GeoNames where it has the town.
 
+Place names for statements without coordinates: the US Geological Survey's
+[Geographic Names Information System](https://www.usgs.gov/tools/geographic-names-information-system-gnis)
+(public domain), 2021 edition, and the Iowa Environmental Mesonet's airport station lists.
+
 MRMS precipitation (only when there are no snow, rain or snow depth reports, or when asked for) comes from NOAA's open data on
 AWS, [`noaa-mrms-pds`](https://registry.opendata.aws/noaa-mrms-pds/), whose files allow reading from
 any web page:
@@ -480,7 +498,7 @@ node --test        # Node 20.3 or newer; no packages to install
 | `tools/nsa-storms.txt` | past storms to keep snowfall analyses for |
 | `js/archive.js` | archive requests, their queue and cache |
 | `js/airports.js` | peak gusts from airport observations |
-| `tools/build_airports.py` | rebuilds `data/airports.json`, the airport station names and offices |
+| `tools/build_airports.py` | rebuilds `data/airports.json`, the airport station names, offices and positions |
 | `js/areas.js` | offices, regions and storm windows |
 | `js/grid.js` | color scales and Barnes gridding |
 | `js/analysis.js` | kriging, natural neighbor, terrain adjustment and the accuracy score |
@@ -489,8 +507,11 @@ node --test        # Node 20.3 or newer; no packages to install
 | `js/viewport.js` | zooming and panning |
 | `js/towns.js` | Census towns: loading, search, distances and nearest reports |
 | `js/places.js` | positions for statement rows that give only a place name |
+| `js/gazetteer.js` | finds the place a name means, among towns, USGS places and airports |
 | `data/` | office list, regions, map backgrounds, town lists and airport stations |
 | `tools/build_towns.py` | rebuilds `data/towns` |
+| `tools/build_places.py` | rebuilds `data/places` and `data/landmarks` from the USGS names |
+| `data/places/extra.json` | place names added by hand |
 | `tools/build_mapdata.py` | rebuilds the office list and office map backgrounds |
 | `tools/build_regions.py` | rebuilds `data/regions.json` and `data/us.json` |
 | `tools/build_lakes.py` | rebuilds `data/lakes.json`, the lakes on the Canadian border |
@@ -519,6 +540,10 @@ The lakes come from Natural Earth's
 The town lists need `county-subdivision.json`, `place.json` and `state.json` from the Census Bureau's
 [`citysdk`](https://github.com/uscensusbureau/citysdk) (`v2/GeoJSON/500k/2019`) and `cities.pbf`:
 `python3 tools/build_towns.py THAT_FOLDER`.
+
+The place names need the unzipped files of the USGS
+[`AllStates.zip`](https://prd-tnm.s3.amazonaws.com/StagedProducts/GeographicNames/Archive/MainDomestic/AllStates.zip)
+(85 MB): `python3 tools/build_places.py THAT_FOLDER`.
 
 ---
 

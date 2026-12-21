@@ -1,0 +1,224 @@
+813
+NOUS41 KBOX 171251
+PNSBOX
+CTZ002>004-MAZ002>024-026-RIZ001>008-180051-
+
+Public Information Statement
+National Weather Service Boston/Norton MA
+751 AM EST Thu Dec 17 2026
+
+...SNOWFALL REPORTS...
+
+Location                     Amount    Time/Date       Provider
+
+...Connecticut...
+
+...Hartford County...
+Bradley AP                     T Inch  0700 PM 12/16   Official NWS Obs
+
+...Tolland County...
+Staffordville                1.0 Inch  0500 PM 12/16   Co-Op Observer
+
+...Windham County...
+4 SW Union                   1.5 Inch  0651 PM 12/16   Public
+
+...Massachusetts...
+
+...Essex County...
+1 NW Lynnfield               0.6 Inch  0900 PM 12/16   Public
+3 E Salem                    0.5 Inch  0545 PM 12/16   Trained Spotter
+
+...Middlesex County...
+Lexington                    0.4 Inch  0445 PM 12/16   Trained Spotter
+1 W Medford                  0.1 Inch  0550 PM 12/16   Public
+
+...Suffolk County...
+Logan AP                       T Inch  0700 PM 12/16   Official NWS Obs
+
+...Worcester County...
+Gardner                      3.6 Inch  0800 PM 12/16   Amateur Radio
+Princeton                    3.3 Inch  0655 PM 12/16   Trained Spotter
+2 SW Ashburnham              3.1 Inch  0424 PM 12/16   CoCoRaHS
+Templeton                    3.0 Inch  1102 PM 12/16   Public
+Gardner                      2.3 Inch  0335 PM 12/16   Co-Op Observer
+North Ashburnham             2.3 Inch  0640 PM 12/16   Amateur Radio
+Westminster                  2.3 Inch  0655 PM 12/16   Trained Spotter
+1 N Rutland                  2.0 Inch  0431 PM 12/16   Public
+2 SE Paxton                  2.0 Inch  0754 PM 12/16   Public
+Paxton                       1.8 Inch  0640 PM 12/16   Trained Spotter
+Fitchburg                    1.1 Inch  0500 PM 12/16   Trained Spotter
+Leicester                    1.0 Inch  0820 PM 12/16   Trained Spotter
+Worcester AP                 0.8 Inch  0700 PM 12/16   Official NWS Obs
+Charlton                     0.5 Inch  0714 AM 12/17   Public
+Petersham                    0.5 Inch  0425 PM 12/16   Trained Spotter
+1 N Warren                   0.5 Inch  0750 PM 12/16   Public
+
+...HIGHEST WIND REPORTS...
+
+Location                     Speed     Time/Date       Provider
+
+...Atlantic Ocean...
+2 N Block Island             57 MPH    0717 PM 12/16   WEATHERFLOW
+3 SE Mattapoisett            56 MPH    0619 PM 12/16   WEATHERFLOW
+3 SW Gloucester              55 MPH    0240 PM 12/16   WEATHERFLOW
+3 S Prudence Island          55 MPH    0955 PM 12/16   WEATHERFLOW
+3 SE Winthrop                54 MPH    0611 PM 12/16   WEATHERFLOW
+2 N Block Island             53 MPH    0352 PM 12/16   WEATHERFLOW
+1 SW Woods Hole              53 MPH    0543 PM 12/16   WEATHERFLOW
+2 S Bristol                  53 MPH    0559 PM 12/16   WEATHERFLOW
+2 N Sandwich                 53 MPH    0652 PM 12/16   WEATHERFLOW
+6 S Mattapoisett             52 MPH    0648 PM 12/16   WEATHERFLOW
+1 W Horseneck Beach          52 MPH    0940 PM 12/16   WEATHERFLOW
+2 N Sandwich                 51 MPH    0202 PM 12/16   WEATHERFLOW
+10 NW Nantucket              51 MPH    0550 PM 12/16   MARITIME
+1 W Woods Hole               51 MPH    0630 PM 12/16   CWOP
+2 S Logan AP                 49 MPH    0604 PM 12/16   WEATHERFLOW
+2 NE Bliss Corner            49 MPH    0642 PM 12/16   NDBC
+6 S Mattapoisett             48 MPH    0208 PM 12/16   WEATHERFLOW
+5 W Gosnold                  48 MPH    0400 PM 12/16   MARITIME
+1 S Swampscott               48 MPH    0739 PM 12/16   WEATHERFLOW
+10 NW Nantucket              47 MPH    0220 PM 12/16   MARITIME
+3 SE Mattapoisett            47 MPH    0244 PM 12/16   WEATHERFLOW
+1 S Swampscott               46 MPH    0324 PM 12/16   WEATHERFLOW
+1 SW Woods Hole              46 MPH    0348 PM 12/16   WEATHERFLOW
+North Kingstown              46 MPH    0823 PM 12/16   DAVIS
+12 S Manchester              45 MPH    0210 PM 12/16   MARITIME
+1 N Newport                  45 MPH    0930 PM 12/16   NOS-NWLON
+1 W Woods Hole               44 MPH    0130 PM 12/16   CWOP
+1 NE Scituate                44 MPH    0743 PM 12/16   WEATHERFLOW
+3 SE Winthrop                43 MPH    0401 PM 12/16   WEATHERFLOW
+1 NE Scituate                43 MPH    0403 PM 12/16   WEATHERFLOW
+1 W East Boston              43 MPH    0645 PM 12/16   WEATHERFLOW
+5 SE South Kingstown         43 MPH    0655 PM 12/16   WEATHERFLOW
+5 W Gosnold                  42 MPH    0300 PM 12/16   MARITIME
+2 S Logan AP                 42 MPH    0344 PM 12/16   WEATHERFLOW
+5 SE South Kingstown         42 MPH    0410 PM 12/16   WEATHERFLOW
+1 W Horseneck Beach          41 MPH    0130 PM 12/16   WEATHERFLOW
+1 W East Boston              41 MPH    0300 PM 12/16   WEATHERFLOW
+1 N Nantucket                41 MPH    0606 PM 12/16   NOS-NWLON
+2 S Bristol                  40 MPH    0224 PM 12/16   WEATHERFLOW
+1 N Quincy                   40 MPH    0929 PM 12/16   WEATHERFLOW
+
+...Massachusetts...
+
+...Barnstable County...
+2 N Orleans                  60 MPH    0652 PM 12/16   WEATHERFLOW
+2 SE Hyannis                 58 MPH    0235 PM 12/16   WEATHERFLOW
+2 SW Chatham                 58 MPH    0307 PM 12/16   WEATHERFLOW
+2 N Orleans                  57 MPH    0327 PM 12/16   WEATHERFLOW
+3 E Wellfleet                57 MPH    1022 PM 12/16   CWOP
+1 S West Dennis              55 MPH    0337 PM 12/16   WEATHERFLOW
+1 NW Dennis                  55 MPH    0621 PM 12/16   CWOP
+1 N Yarmouth                 54 MPH    0312 PM 12/16   WEATHERFLOW
+1 NW Dennis                  53 MPH    0246 PM 12/16   CWOP
+4 NW Falmouth                53 MPH    0637 PM 12/16   WEATHERFLOW
+2 E East Falmouth            51 MPH    0217 PM 12/16   WEATHERFLOW
+4 NW Falmouth                48 MPH    0357 PM 12/16   WEATHERFLOW
+3 E Wellfleet                45 MPH    0351 PM 12/16   CWOP
+3 E Wellfleet                44 MPH    0712 PM 12/16   WEATHERFLOW
+2 W West Dennis              41 MPH    0315 PM 12/16   WEATHERXM
+1 N Sandwich                 40 MPH    1258 PM 12/16   DAVIS
+3 N Wellfleet                40 MPH    0451 PM 12/16   RAWS
+
+...Bristol County...
+1 NW Westport                49 MPH    0546 PM 12/16   CWOP
+2 NE Bliss Corner            49 MPH    0642 PM 12/16   MARITIME
+5 S Mattapoisett             40 MPH    0130 PM 12/16   CWOP
+2 S Acushnet                 40 MPH    0909 PM 12/16   CWOP
+
+...Dukes County...
+1 W Oak Bluffs               52 MPH    0708 PM 12/16   WEATHERFLOW
+1 W Oak Bluffs               48 MPH    0233 PM 12/16   WEATHERFLOW
+
+...Essex County...
+3 NE Marblehead              50 MPH    0709 PM 12/16   WEATHERFLOW
+2 SE Salisbury               48 MPH    1033 PM 12/16   WEATHERFLOW
+3 NE Marblehead              44 MPH    0324 PM 12/16   WEATHERFLOW
+2 NE Ipswich                 44 MPH    0820 PM 12/16   DAVIS
+2 SE Salisbury               43 MPH    0403 PM 12/16   WEATHERFLOW
+3 S Salisbury                43 MPH    0704 PM 12/16   CWOP
+2 NW Swampscott              41 MPH    0510 PM 12/16   WEATHERSTEM
+1 NE Manchester              40 MPH    0635 PM 12/16   DAVIS
+3 SE Salisbury               40 MPH    0652 PM 12/16   DAVIS
+2 NE Ipswich                 40 MPH    1018 PM 12/16   DAVIS
+
+...Franklin County...
+3 NW Sunderland              42 MPH    0645 PM 12/16   MAEOT
+
+...Hampden County...
+3 N Holyoke                  62 MPH    0708 PM 12/16   WEATHERFLOW
+2 W Westfield                47 MPH    0745 PM 12/16   CWOP
+3 N Holyoke                  46 MPH    0408 PM 12/16   WEATHERFLOW
+
+...Middlesex County...
+1 NE Fenway Park             45 MPH    0611 PM 12/16   WEATHERFLOW
+1 NE Fenway Park             41 MPH    0321 PM 12/16   WEATHERFLOW
+1 SW Charlestown             41 MPH    0745 PM 12/16   DAVIS
+2 SE Lexington               41 MPH    0904 PM 12/16   DAVIS
+3 S Dunstable                40 MPH    0715 PM 12/16   CWOP
+
+...Nantucket County...
+Nantucket AP                 59 MPH    0305 PM 12/16   ASOS/AWOS
+6 E Nantucket AP             54 MPH    0230 PM 12/16   CWOP
+4 N Nantucket AP             49 MPH    0812 PM 12/16   WEATHERFLOW
+1 NW Nantucket               48 MPH    0607 PM 12/16   DAVIS
+4 N Nantucket AP             47 MPH    0342 PM 12/16   WEATHERFLOW
+1 NW Nantucket               46 MPH    0247 PM 12/16   DAVIS
+4 E Nantucket AP             46 MPH    0815 PM 12/16   EARTH-NETWORKS
+4 E Nantucket AP             45 MPH    0400 PM 12/16   EARTH-NETWORKS
+Nantucket                    41 MPH    0219 PM 12/16   EARTH-NETWORKS
+
+...Norfolk County...
+3 SW Milton                  49 MPH    1006 PM 12/16   CWOP
+3 SW Milton                  41 MPH    0336 PM 12/16   CWOP
+
+...Plymouth County...
+2 NE Duxbury                 47 MPH    0622 PM 12/16   WEATHERFLOW
+2 NE Duxbury                 43 MPH    0147 PM 12/16   WEATHERFLOW
+1 E Hull                     43 MPH    0452 PM 12/16   WEATHERFLOW
+2 W Norwell                  41 MPH    0715 PM 12/16   CWOP
+2 NW Sagamore                40 MPH    0213 PM 12/16   DAVIS
+
+...Suffolk County...
+Logan AP                     58 MPH    0841 PM 12/16   Official NWS Obs
+South Boston                 46 MPH    0913 PM 12/16   WEATHERFLOW
+South Boston                 44 MPH    0348 PM 12/16   WEATHERFLOW
+Fenway Park                  43 MPH    0604 PM 12/16   WEATHERFLOW
+
+...Worcester County...
+1 SW Sturbridge              44 MPH    0724 PM 12/16   CWOP
+2 W Cordaville               41 MPH    0835 PM 12/16   MAEOT
+
+...Rhode Island...
+
+...Bristol County...
+Warren                       41 MPH    0916 PM 12/16   CWOP
+
+...Kent County...
+1 N TF Green AP              41 MPH    1000 PM 12/16   SYNOP
+
+...Newport County...
+1 W Newport                  58 MPH    0355 PM 12/16   WEATHERFLOW
+3 SE Portsmouth              54 MPH    0928 PM 12/16   WEATHERFLOW
+Tiverton                     49 MPH    0903 PM 12/16   DAVIS
+1 N Newport                  45 MPH    0930 PM 12/16   NDBC
+3 SW Jamestown               42 MPH    0928 PM 12/16   WEATHERFLOW
+3 SE Portsmouth              41 MPH    0253 PM 12/16   WEATHERFLOW
+2 NW Little Compton          40 MPH    0501 PM 12/16   WEATHERFLOW
+
+...Providence County...
+1 SE Providence              45 MPH    0736 PM 12/16   NOS-NWLON
+1 SE Providence              45 MPH    0736 PM 12/16   NDBC
+2 S Providence               42 MPH    0827 PM 12/16   DAVIS
+2 SW East Providence         40 MPH    0842 PM 12/16   MARITIME
+
+...Washington County...
+2 SE Block Island            57 MPH    0642 PM 12/16   CWOP
+2 SE Block Island            51 MPH    0147 PM 12/16   CWOP
+
+Observations are collected from a variety of sources with varying
+equipment and exposures. We thank all volunteer weather observers
+for their dedication. Not all data listed are considered official.
+
+$$
+HF

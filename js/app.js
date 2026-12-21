@@ -8,6 +8,7 @@ import { HOUR, LATENCY, SOURCE as MRMS_NAME, accumulate, blockKm, domainOf, loca
 import { SOURCE as NSA_NAME, cellsIn, endTimes, sampler as nsaSampler, stampOf, timeOf, total as nsaTotal } from "./nsa.js";
 import { loadTerrain } from "./terrain.js";
 import { placeByName } from "./places.js";
+import { airportsIn, byWater, extrasIn, nearby, only, placesIn, statesIn } from "./gazetteer.js";
 import { findTowns, insideTest, nameSpot, nearestReports, statesFor, townsIn } from "./towns.js";
 import { zoomControls, zoomOf } from "./viewport.js";
 import { ELEMENTS, GROUPS, TRACE, UNITS, combine, earlyReadings, fallenTotals, hasTotals, isoTime, reportsUsed, openingElement, partialReports, select, shownTime, showAmount, sourceGroup, toCsv, zonedToUtc, titleCase } from "./reports.js";
@@ -15,6 +16,7 @@ import { ELEMENTS, GROUPS, TRACE, UNITS, combine, earlyReadings, fallenTotals, h
 const MANY_VALUES = 700;         // locations above which values start switched off
 const TABLE_ROWS = 400;
 const STATEMENTS = 150;
+const MISSING = 12;               // names not found that a statement lists
 const ACCURACY_SAMPLE = 1500;
 const SOURCE_TEXT = {
   both: "NWS public information statements and local storm reports",
@@ -223,23 +225,37 @@ async function loadMrms(area, query, base, signal, progress) {
 }
 
 /**
- * Positions for the statement rows that give only a place name, office by office. Reports that
- * already have coordinates lend theirs to rows of the same name. Counts go on each statement.
+ * Positions for the statement rows that give only a place name, office by office: reports that
+ * already have coordinates lend theirs to rows of the same name, and the rest go to the closest
+ * matching place. Landmarks, a longer list, are fetched only for names that nothing else matches
+ * well. Counts and the names not found go on each statement.
  */
-async function placeStatements({ named, products }, area, known) {
-  const [west, south, east, north] = area.bounds;
-  const towns = await townsIn([west - 0.5, south - 0.5, east + 0.5, north + 0.5]);
+async function placeStatements({ named, products }, known) {
   const all = [];
-  for (const office of new Set(named.map(r => r.office))) {
-    const where = locator({ outline: (await loadFile(`data/map/${office}.json`)).area });
-    const mine = named.filter(r => r.office === office);
-    for (const id of new Set(mine.map(r => r.productId))) {
-      const { placed, lost } = placeByName(mine.filter(r => r.productId === id),
-        { towns, known, near: p => where(p.lon, p.lat, 0.3, 0.3) !== null });
-      const product = products.find(p => p.id === id);
-      if (product) Object.assign(product, { byName: placed.filter(r => r.approx).length, lost });
-      all.push(...placed);
+  for (const id of new Set(named.map(r => r.office))) {
+    const [west, south, east, north] = catalog.offices.find(o => o.id === id).bounds;
+    const file = await loadFile(`data/map/${id}.json`);
+    const where = locator({ outline: file.area }), land = locator({ outline: file.states });
+    const near = nearby(where);
+    const coastal = byWater(land);
+    const box = [west - 0.5, south - 0.5, east + 0.5, north + 0.5], states = await statesIn(box);
+    const towns = await townsIn(box);
+    const places = (await Promise.all([airportsIn(states), extrasIn(states), placesIn(states, "places")])).flat();
+    const mine = named.filter(r => r.office === id);
+    let found = placeByName(mine, { towns, places, known, near, coastal });
+    const unsettled = [...found.missing, ...found.loose];
+    if (unsettled.length) {
+      try {
+        const landmarks = only(await placesIn(states, "landmarks"), unsettled.map(r => r.name));
+        if (landmarks.length) found = placeByName(mine, { towns, places: [...places, ...landmarks], known, near, coastal });
+      } catch { /* the first answer stands */ }
     }
+    for (const product of products.filter(p => p.office === id)) {
+      const from = list => list.filter(r => r.productId === product.id);
+      product.byName = from(found.placed).filter(r => r.approx).length;
+      product.missing = [...new Set(from(found.missing).map(r => r.name))];
+    }
+    all.push(...found.placed);
   }
   return all;
 }
@@ -378,7 +394,7 @@ async function search() {
     let byName = 0;
     if (pns && !pns.error && pns.named.length) {
       try {
-        const placed = (await placeStatements(pns, area, reports)).filter(keep);
+        const placed = (await placeStatements(pns, reports)).filter(keep);
         byName = placed.length;
         reports.push(...placed);
         for (const product of pns.products) {
@@ -1245,7 +1261,8 @@ function renderProducts() {
     } else item.append(node("span", headline));
     const issued = p.issued ? `Issued ${when(p.issued, data.office.tz)}` : "Issue time not read";
     const from = data.area.offices.length > 1 ? `${p.office} · ` : "";
-    const how = (p.byName ? `, ${p.byName} positioned from place names` : "") + (p.lost ? `, ${p.lost} names not found` : "");
+    const how = (p.byName ? `, ${p.byName} positioned from place names` : "") + (p.missing?.length
+      ? `, not found: ${p.missing.slice(0, MISSING).join(", ")}${p.missing.length > MISSING ? ` and ${p.missing.length - MISSING} more` : ""}` : "");
     item.append(node("small", `${from}${issued} · ${p.mapped ? `${p.mapped} reports in the window` : "no reports mapped from it"}${how}`));
     return item;
   });
@@ -1294,7 +1311,7 @@ function renderTable() {
     const place = node("td", r.name);
     if (r.approx) {
       place.append(node("small", " ≈"));
-      place.title = "Position approximate, from the place name";
+      place.title = `Position approximate, from the place name${r.match ? ` (${r.match})` : ""}`;
     }
     tr.append(value, place, node("td", r.county), node("td", r.state),
               node("td", when(shownTime(r), data.office.tz)), node("td", r.source || "—"), from);
@@ -1331,7 +1348,7 @@ function describe(at) {
       + (p.period ? ` · ${p.period} total` : "") + (at.best.out ? " · left out" : "")
       + (p.most > p.value && ELEMENTS[element].total ? ` · newest reading; earlier ${amountText(p.most)}` : "")
       + (p.newest < p.value && ELEMENTS[element].total ? ` · highest reading; newest ${amountText(p.newest)}` : "")
-      + (p.estimated ? " · estimated" : "") + (p.approx ? " · position approximate, from the place name" : "") + (p.early ? " · set aside as partial, not used" : "") + samePixel(at.here.filter(o => o.key !== p.key));
+      + (p.estimated ? " · estimated" : "") + (p.approx ? ` · position approximate, from ${p.match || "the place name"}` : "") + (p.early ? " · set aside as partial, not used" : "") + samePixel(at.here.filter(o => o.key !== p.key));
   }
   if (at.estimate !== null && $("shading").checked) {
     const places = ELEMENTS[element].places, unit = unitOf();

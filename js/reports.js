@@ -268,6 +268,8 @@ function tableReports(lines, info, timeZone, named) {
     const text = line.trim();
     const dotted = /^\.\.\.(.+?)(\.\.\.)?$/.exec(text);
     if (dotted && / (County|Parish|Borough)$/i.test(dotted[1])) { county = dotted[1].replace(/ (County|Parish|Borough)$/i, ""); continue; }
+    // Virginia's independent cities stand beside its counties
+    if (dotted && /^City of [A-Z]/i.test(dotted[1])) { county = dotted[1].slice(8).trim(); continue; }
     const timed = TIMED_ROW.exec(line);
     const plain = timed ? null : PLAIN_ROW.exec(line);
     const bare = timed || plain ? null : NAMED_ROW.exec(line);
@@ -509,7 +511,7 @@ export function combine(reports, { highest = false } = {}) {
     const exact = list.find(r => r.kind === "PNS" && !r.approx) || list.find(r => r.kind === "ASOS")
       || list.find(r => !r.approx) || best;
     const first = group[0];
-    return { ...best, name: exact.name, lat: exact.lat, lon: exact.lon, approx: Boolean(exact.approx),
+    return { ...best, name: exact.name, lat: exact.lat, lon: exact.lon, approx: Boolean(exact.approx), match: exact.match,
              source: best.source || exact.source,
              key: `${nameKey(first.name)}|${first.lat.toFixed(3)}|${first.lon.toFixed(3)}`,
              count: new Set(list.map(r => r.time)).size,
@@ -644,11 +646,11 @@ export function toCsv(rows, timeZone, unit = "in") {
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const head = ["location", "county", "state", `amount_${unit}`, "trace", "observed_local", "observer",
-                "report_type", "latitude", "longitude", "reports_at_location", "product_id", "position_approximate",
+                "report_type", "latitude", "longitude", "reports_at_location", "product_id", "position_approximate", "position_from",
                 `highest_reading_${unit}`];
   return [head.join(",")].concat(rows.map(r => [
     r.name, r.county, r.state, r.value <= TRACE && r.value > 0 ? 0 : r.value,
     r.value <= TRACE && r.value > 0 ? "T" : "", when.format(shownTime(r)), r.source, r.kind,
-    r.lat, r.lon, r.count, r.productId, r.approx ? "yes" : "",
+    r.lat, r.lon, r.count, r.productId, r.approx ? "yes" : "", r.match || "",
     r.most > r.value && r.most > TRACE ? r.most : ""].map(cell).join(","))).join("\n") + "\n";
 }

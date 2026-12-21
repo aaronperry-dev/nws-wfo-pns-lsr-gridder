@@ -1,55 +1,35 @@
 // Positions for statement rows that give only a place name, such as "2 W Greenville".
+import { gazetteer, km, offset, plain, readName } from "./gazetteer.js";
+export { offset, readName };
 
-const DIRECTIONS = "N NNE NE ENE E ESE SE SSE S SSW SW WSW W WNW NW NNW".split(" ");
 const FAR = 150;                 // km from the rest of its county: another place of the same name
 const SAME = 6;                  // km within which an equal reading at the same time is the same one
-
-const plain = text => text.toLowerCase().replace(/[.'’]/g, "").replace(/\bsaint\b/g, "st").replace(/\bmount\b/g, "mt")
-  .replace(/[-\s]+/g, " ").trim();
-const stem = text => plain(text).replace(/ (ap|airport|jetport)$/, "");
-
-const km = (a, b) => Math.hypot((((a.lon - b.lon + 540) % 360) - 180) * 111.32 * Math.cos((a.lat * Math.PI) / 180), (a.lat - b.lat) * 111.1);
-
-/** "2 W Greenville" as {miles, turn (degrees), town}. */
-export function readName(name) {
-  const m = /^(\d+(?:\.\d+)?)\s*([NSEW]{1,3})\s+(.+)$/.exec(name);
-  const way = m ? DIRECTIONS.indexOf(m[2]) : -1;
-  return way < 0 ? { miles: 0, turn: 0, town: name } : { miles: +m[1], turn: way * 22.5, town: m[3] };
-}
-
-/** The point `miles` from a town in the direction `turn`. */
-export function offset({ lat, lon }, miles, turn) {
-  const d = miles * 1.609344, a = (turn * Math.PI) / 180;
-  const to = { lat: lat + (d * Math.cos(a)) / 111.1, lon: lon + (d * Math.sin(a)) / (111.32 * Math.cos((lat * Math.PI) / 180)) };
-  return { lat: Math.round(to.lat * 1e4) / 1e4, lon: Math.round(to.lon * 1e4) / 1e4 };
-}
+const APART = 40;                // km between two equally likely places that makes a guess worthless
+const MARINE = /marit|ocean|marine|lake|sound|bay/i;
 
 const middle = values => values.sort((a, b) => a - b)[values.length >> 1];
 
 /**
  * Reports for the `named` rows of one office's statements. A row takes the coordinates of a
- * report in `known` with the very same name; failing that it is offset from the town it names,
- * and marked `approx`. `towns` are {name, st, lat, lon}, largest first; `near(place)` says
- * whether a place is in or beside the office's area. Where a name is used twice, the one nearest
- * the rest of its county heading wins. Returns {placed, repeats, lost}: `repeats` rows say the
- * same as a known report, and `lost` rows name no town that could be found.
+ * report in `known` with the very same name; failing that it goes to the closest matching place
+ * (see gazetteer.js), offset by its distance and direction, and is marked `approx`. `towns` are
+ * {name, st, lat, lon}, largest first; `places` are the other named places, with their counties;
+ * `near(place)` says whether a place is in or beside the office's area, and `coastal(place)`
+ * whether water is close by. Returns {placed, repeats, missing, loose}: `repeats` rows say the
+ * same as a known report, and `missing` rows name no place that could be found, or one of several.
+ * `loose` rows were matched by a name that is not quite theirs.
  */
-export function placeByName(named, { towns, near, known = [] }) {
-  const stations = new Map(), byName = new Map();
+export function placeByName(named, { towns, near, known = [], places = [], coastal = null }) {
+  const stations = new Map();
   for (const r of known) if (near(r)) stations.set(plain(r.name), [...(stations.get(plain(r.name)) || []), r]);
-  for (const town of towns) {
-    const key = plain(town.name);
-    if (!byName.has(key)) byName.set(key, []);
-    byName.get(key).push(town);
-  }
+  const find = gazetteer([...towns.map(t => ({ ...t, kind: "town" })), ...places], { near, coastal });
 
   const rows = named.map(row => {
     const same = (stations.get(plain(row.name)) || []).find(r => !row.state || !r.state || r.state === row.state);
-    if (same) return { row, spots: [{ lat: same.lat, lon: same.lon, state: same.state }], approx: false };
-    const { miles, turn, town } = readName(row.name);
-    const found = (byName.get(plain(town)) || byName.get(stem(town)) || [])
-      .filter(t => (!row.state || t.st === row.state) && near(t));
-    return { row, spots: found.map(t => ({ ...offset(t, miles, turn), state: t.st })), approx: true };
+    if (same) return { row, spots: [{ lat: same.lat, lon: same.lon, state: same.state, doubt: 0 }], lent: true };
+    // a heading without "County" may still be one: "...Norfolk..."
+    const heading = row.county || row.state ? "" : row.group.split("|")[0];
+    return { row, spots: find({ ...row, heading, marine: !row.county && MARINE.test(row.group) }), lent: false };
   });
 
   // where each county heading's certain places are
@@ -63,18 +43,26 @@ export function placeByName(named, { towns, near, known = [] }) {
   const centres = new Map([...groups].map(([key, list]) =>
     [key, { lat: middle(list.map(s => s.lat)), lon: middle(list.map(s => s.lon)), count: list.length }]));
 
-  const placed = [];
-  let repeats = 0, lost = 0;
-  for (const { row, spots, approx } of rows) {
-    const centre = centres.get(`${row.productId}|${row.group}`);
-    const spot = centre ? spots.reduce((best, s) => (!best || km(s, centre) < km(best, centre) ? s : best), null) : spots[0];
-    const marine = /marit|ocean|marine|lake|sound|bay/i.test(row.group);
-    if (!spot || (approx && !marine && centre?.count >= 4 && km(spot, centre) > FAR)) { lost++; continue; }
-    const { group, ...report } = { ...row, lat: spot.lat, lon: spot.lon, state: row.state || spot.state || "", approx };
+  const placed = [], missing = [], unsure = [];
+  let repeats = 0;
+  const reading = r => `${plain(r.name)}|${r.element}|${r.time}|${r.value}`;
+  for (const { row, spots, lent } of rows) {
     // an office often reissues the same readings with coordinates, under other station names
-    if (known.some(k => k.element === report.element && k.time === report.time
-        && Math.abs(k.value - report.value) < 0.005 && km(k, report) < SAME)) { repeats++; continue; }
+    if (known.some(k => k.element === row.element && k.time === row.time && Math.abs(k.value - row.value) < 0.005
+        && spots.some(s => km(k, s) < SAME))) { repeats++; continue; }
+    // equally good matches: the one nearest the rest of its county heading
+    const level = spots.filter(s => s.doubt - spots[0].doubt < 0.5);
+    if (!lent && !row.county && !row.state && level.some(s => km(s, level[0]) > APART)) { unsure.push(row); continue; }
+    const centre = centres.get(`${row.productId}|${row.group}`);
+    const tied = level.filter(s => s.doubt - spots[0].doubt < 0.1);
+    const spot = centre ? tied.reduce((best, s) => (!best || km(s, centre) < km(best, centre) ? s : best), null) : spots[0];
+    if (!spot || (!lent && !MARINE.test(row.group) && centre?.count >= 4 && km(spot, centre) > FAR)) { missing.push(row); continue; }
+    const { group, ...report } = { ...row, lat: spot.lat, lon: spot.lon, state: row.state || spot.state || "", approx: !lent && !spot.exact };
+    if (!lent) report.match = spot.match;
     placed.push(report);
   }
-  return { placed, repeats, lost };
+  // a reading whose place is one of several may be listed again under its county
+  const certain = new Set(placed.map(reading));
+  for (const row of unsure) if (certain.has(reading(row))) repeats++; else missing.push(row);
+  return { placed, repeats, missing, loose: rows.filter(r => r.spots[0]?.loose).map(r => r.row) };
 }

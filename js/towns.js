@@ -3,12 +3,13 @@
 
 const files = new Map();
 
-const read = path => fetch(path).then(response => {
+export const read = path => fetch(path).then(response => {
   if (!response.ok) throw new Error(`the file ${path} is missing`);
   return response.json();
 });
 
-function once(path, get) {
+/** A file, fetched once and kept. */
+export function once(path, get) {
   if (!files.has(path)) files.set(path, get(path).catch(error => { files.delete(path); throw error; }));
   return files.get(path);
 }

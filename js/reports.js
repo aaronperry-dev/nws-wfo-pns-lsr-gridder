@@ -370,6 +370,36 @@ export function parseLsr(geojson) {
   return found;
 }
 
+/**
+ * Mappable reports from the text of an LSR bulletin. Each takes two lines in fixed columns, then remarks:
+ *
+ * 0800 AM     Snow             3 E Rochester           43.32N 70.92W
+ * 12/21/2026  M2.5 inch        Strafford          NH   CoCoRaHS
+ */
+export function stormReports(text, timeZone) {
+  const lines = text.replace(/\r/g, "").split("\n"), features = [];
+  const id = productInfo(text).id;
+  for (let i = 0; i + 1 < lines.length; i++) {
+    const top = /^(\d{1,2})(\d\d) ([AP])M\s+(.+?)\s+(\d{1,2}\.\d+)\s*([NS])\s+(\d{1,3}\.\d+)\s*([EW])\s*$/.exec(lines[i]);
+    const low = top && /^(\d\d)\/(\d\d)\/(\d{4})(.*)$/.exec(lines[i + 1]);
+    if (!low) continue;
+    // the event and the place are told apart by their columns, 12 and 29
+    const event = lines[i].slice(12, 29).trim(), city = lines[i].slice(29, lines[i].lastIndexOf(top[5])).trim();
+    const size = /^([MEU])?\s*(T(?=\s)|\d*\.?\d+)\s*([A-Za-z]+)/.exec(lines[i + 1].slice(12, 29).trim());
+    const remark = [];
+    for (let j = i + 2; j < lines.length && !/^\S/.test(lines[j]); j++) if (lines[j].trim()) remark.push(lines[j].trim());
+    const time = zonedToUtc(+low[3], +low[1], +low[2], (+top[1] % 12) + (top[3] === "P" ? 12 : 0), +top[2], timeZone);
+    const lat = +top[5] * (top[6] === "S" ? -1 : 1), lon = +top[7] * (top[8] === "W" ? -1 : 1);
+    features.push({ geometry: { coordinates: [lon, lat] }, properties: {
+      typetext: event, magnitude: !size ? null : size[2] === "T" ? TRACE : size[2], unit: size?.[3] || "", qualifier: size?.[1] || "", city,
+      county: lines[i + 1].slice(29, 48).trim(),
+      // a marine report has "Atlan" here; the archive calls that "At", which areas.js knows
+      st: lines[i + 1].slice(48, 50).trim(), source: lines[i + 1].slice(53).trim(),
+      valid: new Date(time).toISOString(), remark: remark.join(" ").replace(/\s+/g, " "), product_id: id } });
+  }
+  return parseLsr({ features });
+}
+
 // ------------------------------------------------------------------ combining
 
 function kilometres(a, b) {

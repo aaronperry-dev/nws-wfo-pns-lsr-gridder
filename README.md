@@ -474,6 +474,26 @@ read by the build (one request at a time, with a pause), and served from the sit
 Reports are requested by your browser from the
 [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu/) archive. No key or server is needed.
 
+**When the archive is down.** Reports normally come from the Iowa Environmental Mesonet (IEM) archive. If it does not
+begin to answer within 20 seconds, fails, or answers for only some offices, the page gets the same bulletins
+from the National Weather Service and says so. IEM is then left alone for 10 minutes. **Get them from → NWS
+directly** (`feed=nws` in the address) skips IEM, for days when it answers but is missing recent bulletins.
+
+1. `api.weather.gov` first: one request lists every PNS or LSR of all the offices with its time, then each bulletin
+   that matters is fetched, at most 8 at a time.
+2. `forecast.weather.gov/product.php` if the API fails: page after page back in time for each office. It holds only the
+   latest 50 LSRs and 50 PNSs of an office, which a big storm can exceed (the page says so), and its pages can
+   be 15 minutes old.
+
+- Both go back about 6 days. For older storms only IEM will do.
+- Each LSR is a separate request, so a region in a big storm can take a minute.
+- Airport gusts come only from IEM, so they are missing while it is down.
+- `tgftp.nws.noaa.gov` is not used: it does not let other sites' pages read its files, and it keeps only the latest bulletin
+  of each office.
+
+Checked on 21 December 2026 against IEM's copy of the 16 December storm for GYX, BOX, ALY, BTV and CAR: every
+statement, and every mappable storm report except one gust the NWS had since corrected (60 to 65 mph).
+
 - LSR: `https://mesonet.agron.iastate.edu/geojson/lsr.geojson?sts=YYYYMMDDHHMM&ets=YYYYMMDDHHMM&wfos=GYX,BOX`
 - PNS: `https://mesonet.agron.iastate.edu/cgi-bin/afos/retrieve.py?pil=PNSGYX,PNSBOX&sdate=...&edate=...&limit=9999&fmt=text`
 - Airport gusts: `https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?data=gust&data=peak_wind_gust&data=peak_wind_time&network=ME_ASOS,NH_ASOS&sts=...&ets=...&report_type=3&report_type=4`
@@ -538,7 +558,8 @@ node --test        # Node 20.3 or newer; no packages to install
 | `js/mrms.js` | MRMS: choosing and reading files, adding them up, making reports from blocks |
 | `js/nsa.js`, `tools/nsa.mjs` | NOHRSC snowfall analysis: reading the site's copies, matching a storm's period, and making the copies |
 | `tools/nsa-storms.txt` | past storms to keep snowfall analyses for |
-| `js/archive.js` | archive requests, their queue and cache |
+| `js/archive.js` | archive requests, their queue and cache, and when to turn to the NWS instead |
+| `js/nws.js` | the backup: bulletins straight from the NWS servers |
 | `js/airports.js` | peak gusts from airport observations |
 | `tools/build_airports.py` | rebuilds `data/airports.json`, the airport station names, offices and positions |
 | `js/areas.js` | offices, regions and storm windows |

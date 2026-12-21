@@ -123,6 +123,7 @@ function renderSource(wanted) {
   const nsa = $("source").value === "nsa";
   for (const e of document.querySelectorAll(".nsaonly")) e.hidden = !nsa;
   for (const id of ["start", "end", "morning"]) $(id).closest("label").hidden = nsa;
+  $("feedrow").hidden = nsa || $("source").value === "mrms";
   $("airports").closest("label").hidden = nsa || $("source").value === "mrms";
   $("go").textContent = nsa ? "Get analysis" : "Get reports";
   $("start").required = !nsa;
@@ -169,7 +170,7 @@ function addNeighbors() {
 function readForm() {
   const start = $("start").value;
   const end = $("end").value || start;
-  return { start, end, source: $("source").value, morning: $("morning").checked, airports: $("airports").checked };
+  return { start, end, source: $("source").value, morning: $("morning").checked, airports: $("airports").checked, direct: $("feed").value === "nws" };
 }
 
 function problem(query, area) {
@@ -358,17 +359,17 @@ async function search() {
   const progress = name => (done, total) => {
     waiting[name] = `${name} ${done} of ${total}`;
     if (controller === running) {
-      say([[`Fetching ${what.length > 60 ? `${area.offices.length} offices` : what} reports from the archive…`
+      say([[`Fetching ${what.length > 60 ? `${area.offices.length} offices` : what} reports…`
         + (total > 1 ? ` (${Object.values(waiting).join(", ")})` : "")]]);
     }
   };
   const looking = what.length > 60 ? `${area.offices.length} offices` : what;
-  say([[onlyMrms ? `Getting the MRMS precipitation estimate for ${looking}…` : `Fetching ${looking} reports from the archive…`]]);
+  say([[onlyMrms ? `Getting the MRMS precipitation estimate for ${looking}…` : `Fetching ${looking} reports…`]]);
 
   const params = new URLSearchParams({
     ...(area.kind === "region" ? { region: area.id } : { office: area.offices.map(o => o.id).join(",") }),
     start: query.start, end: query.end, source: query.source, morning: query.morning ? "1" : "0",
-    ...(query.airports ? {} : { asos: "0" }),
+    ...(query.airports ? {} : { asos: "0" }), ...(query.direct ? { feed: "nws" } : {}),
   });
   history.replaceState(null, "", `?${params}`);
 
@@ -378,9 +379,9 @@ async function search() {
     const [base, pns, lsr, airports] = await Promise.all([
       loadBase(area),
       query.source === "lsr" || onlyMrms ? null
-        : fetchPns(area.offices, window_, controller.signal, progress("PNS"), keep).catch(error => ({ error })),
+        : fetchPns(area.offices, window_, controller.signal, progress("PNS"), keep, query).catch(error => ({ error })),
       query.source === "pns" || onlyMrms ? null
-        : fetchLsr(area.offices, window_, controller.signal, progress("LSR")).catch(error => ({ error })),
+        : fetchLsr(area.offices, window_, controller.signal, progress("LSR"), query).catch(error => ({ error })),
       !query.airports || onlyMrms ? null
         : loadAirports(area, window_, controller.signal).catch(error => ({ error })),
     ]);
@@ -394,10 +395,16 @@ async function search() {
         continue;
       }
       if (result.failed.length) {
-        notes.push([`${name} reports are missing for ${result.failed.join(", ")}: the archive did not answer. Try again in a minute.`, "error"]);
+        notes.push([`${name} reports are missing for ${result.failed.join(", ")}. Try again in a minute.`, "error"]);
       }
+      if (result.missed) notes.push([`${result.missed} ${name} bulletin${result.missed === 1 ? "" : "s"} could not be fetched from the NWS. Try again in a minute.`, "error"]);
       if (result.truncated) notes.push([`The ${name} list reached its size limit, so some may be missing. Use a shorter date range.`, "error"]);
       for (const r of result.reports) if (keep(r)) reports.push(r);
+    }
+
+    const broken = notes.length > 0, via = [...new Set([pns?.via, lsr?.via].filter(Boolean))];
+    if (via.length) {
+      notes.push([`${query.direct ? "These reports" : "The IEM archive is not answering, so these reports"} came straight from the National Weather Service (${via.join(" and ")}).`]);
     }
 
     // some offices print place names without coordinates
@@ -434,7 +441,7 @@ async function search() {
     const reported = hasTotals(reports, window_.from, window_.to);
     const anyReports = reports.slice(0, observed).some(r => r.time >= window_.from && r.time < window_.to);
     let mrms = null;
-    if (onlyMrms || (!reported && !notes.some(([, kind]) => kind === "error"))) {
+    if (onlyMrms || (!reported && !broken)) {
       const mrmsProgress = (done, total) => {
         if (controller === running) say([[`${onlyMrms ? "" : anyReports ? "No snowfall or rain reports were found. " : "No reports with coordinates were found. "}Getting MRMS precipitation files (${done} of ${total})…`]]);
       };
@@ -457,7 +464,7 @@ async function search() {
     }
 
     const office = { id: area.id, name: area.name, tz: window_.tz, bounds: area.bounds, wrap: area.wrap };
-    data = { query, area, office, base, window: window_, reports, products: pns && !pns.error ? pns.products : null,
+    data = { query, area, office, base, window: window_, reports, from: via.length ? (via.length < [pns, lsr].filter(Boolean).length && !(pns?.via && lsr?.via) ? "IEM and the NWS" : "the NWS") : "IEM", products: pns && !pns.error ? pns.products : null,
              mrms: mrms?.reports.length ? mrms : null, combined: new Map(), scores: new Map() };
     excluded.clear();
     zoom = null;
@@ -470,7 +477,7 @@ async function search() {
     $("snowhours").value = $("snowend").value = "auto";
     element = openingElement(reports, window_.from, window_.to);
     // before any snowfall is reported, NOHRSC's analysis can show it
-    if (!onlyMrms && !notes.some(([, kind]) => kind === "error") && !reports.some(r => r.element === "snow" && r.time >= window_.from && r.time < window_.to)) {
+    if (!onlyMrms && !broken && !reports.some(r => r.element === "snow" && r.time >= window_.from && r.time < window_.to)) {
       data.snowAlone = await hasSnow(data, base, controller.signal);
       if (controller !== running) return;
       if (data.snowAlone && (!element || data.mrms)) element = "snow";
@@ -1215,7 +1222,7 @@ function renderMap() {
     office, base, points: rows, excluded: leftOut(), ramp,
     ...heading(background),
     sourceLine: isMrms() ? `${MRMS_NAME} via NOAA on AWS`
-      : background ? `${used().length ? "Reports via IEM · " : ""}${under().source}` : `Reports: ${SOURCE_TEXT[query.source]} via IEM`,
+      : background ? `${used().length ? `Reports via ${data.from} · ` : ""}${under().source}` : `Reports: ${SOURCE_TEXT[query.source]}${data.from === "the NWS" ? "" : ` via ${data.from}`}`,
     background: background && { at: background.at, key: background.key },
     // with no report to correct it, the analysis as it is
     surface: background && !used().length ? { at: background.at, key: background.key } : undefined,
@@ -1365,7 +1372,7 @@ function renderProducts() {
     const item = node("li"), headline = titleCase(p.headline);
     if (p.id) {
       const link = node("a", headline);
-      link.href = productUrl(p.id);
+      link.href = p.link || productUrl(p.id);
       link.target = "_blank";
       link.rel = "noopener";
       item.append(link);
@@ -1414,7 +1421,7 @@ function renderTable() {
     const from = node("td");
     if (r.productId) {
       const link = node("a", r.kind);
-      link.href = productUrl(r.productId);
+      link.href = r.link || productUrl(r.productId);
       link.target = "_blank";
       link.rel = "noopener";
       from.append(link);
@@ -1552,6 +1559,7 @@ function applyUrl() {
   if (Object.hasOwn(SOURCE_TEXT, q.get("source") || "")) $("source").value = q.get("source");
   if (q.has("morning")) $("morning").checked = q.get("morning") !== "0";
   if (q.get("asos") === "0") $("airports").checked = false;
+  if (q.get("feed") === "nws") $("feed").value = "nws";
   if ([...$("nsahours").options].some(o => o.value === q.get("hours"))) $("nsahours").value = q.get("hours");
   const stamp = /^\d{10}$/.test(q.get("at") || "") ? q.get("at") : undefined;
   const filled = renderSource(stamp);

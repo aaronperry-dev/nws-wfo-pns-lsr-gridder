@@ -55,11 +55,11 @@ test("a place name becomes a distance and direction from a town", () => {
 });
 
 test("rows are placed by town and marked approximate; unknown names are counted", () => {
-  const { placed, lost, repeats } = placeByName(parsed().named, { towns, near });
+  const { placed, missing, repeats } = placeByName(parsed().named, { towns, near });
   assert.deepEqual(placed.map(r => [r.name, r.approx, r.state]), [["16 SE Frenchboro", true, "ME"], ["2 W Greenville", true, "ME"]]);
   assert.ok(placed[1].lon < -69.59 && Math.abs(placed[1].lat - 45.46) < 0.01, "west of Greenville, Maine, not New Hampshire");
   assert.ok(placed[0].lat < 44.11 && placed[0].lon > -68.36);
-  assert.deepEqual([lost, repeats], [1, 0]);
+  assert.deepEqual([missing.map(r => r.name), repeats], [["1 NW Clayton Lake"], 0]);
   assert.ok(!("group" in placed[0]));
 });
 
@@ -89,6 +89,6 @@ test("an approximate row that repeats a report with coordinates under another na
 test("the CSV says which positions are approximate", () => {
   const { placed } = placeByName(parsed().named, { towns, near });
   const csv = toCsv(combine(placed), NY, "mph");
-  assert.match(csv.split("\n")[0], /position_approximate,highest_reading_mph$/);
-  assert.match(csv.split("\n")[1], /,yes,$/);
+  assert.match(csv.split("\n")[0], /position_approximate,position_from,highest_reading_mph$/);
+  assert.match(csv.split("\n")[1], /,yes,"?[^,]+, ME"?,$/);
 });

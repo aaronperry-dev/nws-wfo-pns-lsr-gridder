@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes data/airports.json: the name, state, county and forecast office of each airport station.
+"""Writes data/airports.json: the name, state, county, forecast office and position of each airport station.
 
 Reads the Iowa Environmental Mesonet's station lists, one state a second. Run from the repository root.
 """
@@ -19,15 +19,24 @@ def main():
     for state in STATES:
         url = f"https://mesonet.agron.iastate.edu/geojson/network/{state}_ASOS.geojson"
         request = urllib.request.Request(url, headers={"User-Agent": "nws-wfo-pns-lsr-gridder build"})
-        with urllib.request.urlopen(request, timeout=60) as response:
-            features = json.load(response)["features"]
+        for attempt in range(4):
+            try:
+                with urllib.request.urlopen(request, timeout=60) as response:
+                    features = json.load(response)["features"]
+                break
+            except OSError:                      # a dropped connection: wait, then ask again
+                if attempt == 3:
+                    raise
+                time.sleep(10 * (attempt + 1))
         for feature in features:
             p = feature["properties"]
             if p.get("archive_end"):
                 continue
             name = p["sname"].title() if p["sname"].isupper() else p["sname"]
             name = SPELLING.get(feature["id"], name)
-            stations[feature["id"]] = [name, p["state"] or state, p.get("county") or "", p.get("wfo") or ""]
+            lon, lat = feature["geometry"]["coordinates"][:2]
+            stations[feature["id"]] = [name, p["state"] or state, p.get("county") or "", p.get("wfo") or "",
+                                       round(lat, 4), round(lon, 4)]
         print(state, len(features))
         time.sleep(1)
     OUT.write_text(json.dumps(stations, separators=(",", ":"), sort_keys=True) + "\n")

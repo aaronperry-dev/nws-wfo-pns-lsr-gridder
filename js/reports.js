@@ -625,7 +625,8 @@ export const hasTotals = (reports, from, to) => reports.some(r => r.time >= from
 
 /**
  * What to open on: snowfall when there is any, else the first thing reported, and the MRMS
- * estimate only when nothing was reported. Null when the window holds no report.
+ * estimate only when nothing was reported. Null when the window holds no report. (When there are no
+ * snowfall reports but the NOHRSC analysis has snow, the page opens on that instead.)
  */
 export function openingElement(reports, from, to) {
   const inWindow = reports.filter(r => r.time >= from && r.time < to);

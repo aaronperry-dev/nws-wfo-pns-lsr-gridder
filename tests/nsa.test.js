@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import * as N from "../js/nsa.js";
+import { buildField } from "../js/analysis.js";
 import { endsBetween, mirror, pack, readTiff, season, storms } from "../tools/nsa.mjs";
 
 // a 48 x 24 float32 GeoTIFF with LZW compression, as NOHRSC writes them (made with Pillow)
@@ -78,4 +79,51 @@ test("copying fetches once, rechecks recent files and survives a server that is 
   await mirror(folder, { ...options, ranges: [], now: at(2026, 12, 20), get: async () => answer(404) });
   assert.deepEqual(fs.readdirSync(folder).filter(f => f.endsWith(".gz")), []);
   fs.rmSync(folder, { recursive: true });
+});
+
+const index = { files: {
+  6: ["2026121600", "2026121606", "2026121612", "2026121618", "2026121700", "2026121706", "2026121712", "2026121718"],
+  24: ["2026121612", "2026121700", "2026121712"], 48: ["2026121712"] } };
+const files = list => list?.map(f => `${f.hours}h_${N.stampOf(f.end)}`) ?? null;
+
+test("a period is made of as few files as possible, long ones ending at 12 UTC first", () => {
+  assert.deepEqual(files(N.plan(index, at(2026, 12, 16, 12), at(2026, 12, 17, 12))), ["24h_2026121712"]);
+  assert.deepEqual(files(N.plan(index, at(2026, 12, 15, 12), at(2026, 12, 17, 12))), ["48h_2026121712"]);
+  // 30 hours could also be the 24 to 00 UTC and a 6: the one with the morning readings wins
+  assert.deepEqual(files(N.plan(index, at(2026, 12, 16, 6), at(2026, 12, 17, 12))), ["6h_2026121612", "24h_2026121712"]);
+  assert.deepEqual(files(N.plan(index, at(2026, 12, 16, 6), at(2026, 12, 16, 18))), ["6h_2026121612", "6h_2026121618"]);
+  assert.equal(N.plan(index, at(2026, 12, 16, 5), at(2026, 12, 16, 18)), null);
+  assert.equal(N.plan(index, at(2026, 12, 17, 12), at(2026, 12, 18)), null);
+  assert.equal(N.plan(index, at(2026, 12, 17), at(2026, 12, 17)), null);
+});
+
+test("the background runs from the storm's start to when the reports were taken", () => {
+  // a storm of 16 December, Eastern time, with most totals read at 7 the next morning
+  const period = N.backgroundPeriod(index, { start: at(2026, 12, 16, 5), end: at(2026, 12, 17, 12) });
+  assert.deepEqual([period.from, period.to, period.short], [at(2026, 12, 16, 6), at(2026, 12, 17, 12), false]);
+  // reports later than the newest analysis: the newest there is, and it says so
+  const late = N.backgroundPeriod(index, { start: at(2026, 12, 16, 5), end: at(2026, 12, 18, 12) });
+  assert.deepEqual([late.to, late.short], [at(2026, 12, 17, 18), true]);
+  // a length chosen by hand counts back from the end
+  assert.equal(N.backgroundPeriod(index, { start: at(2026, 12, 16, 5), end: at(2026, 12, 17, 12), hours: 48 }).from, at(2026, 12, 15, 12));
+  // reports within hours of the start still get one 6 hour file
+  assert.equal(N.backgroundPeriod(index, { start: at(2026, 12, 16, 5), end: at(2026, 12, 16, 7) }).to, at(2026, 12, 16, 12));
+  assert.equal(N.backgroundPeriod(index, { start: at(2025, 12, 16, 5), end: at(2025, 12, 17, 12) }), null);
+});
+
+test("files of a plan are added up", async () => {
+  const file = (a, b) => new Uint8Array(gzipSync(Buffer.from([a, 0, b, 0])));
+  const small = { ...index, grid: { nx: 2, ny: 1 } }, asked = [];
+  const sum = await N.sumOf(small, N.plan(small, at(2026, 12, 16, 6), at(2026, 12, 17, 12)),
+                            async name => { asked.push(name); return name.startsWith("24h") ? file(30, 5) : file(10, 0); });
+  assert.deepEqual(asked, ["6h_2026121612.u16.gz", "24h_2026121712.u16.gz"]);
+  assert.ok(Math.abs(sum[0] - 4) < 1e-6 && Math.abs(sum[1] - 0.5) < 1e-6);
+});
+
+test("a report takes the analysis's place, and far from reports the analysis stands", () => {
+  const field = buildField([{ x: 20, y: 50, v: 8, z: 0, b: 5 }], { wide: 200, tall: 100, method: "kriging", smooth: "Standard", keep: true,
+                                                                    background: () => 5, backgroundKey: "test" });
+  const here = (x, y) => field.grid[Math.floor(y / field.cell) * field.nx + Math.floor(x / field.cell)];
+  assert.ok(Math.abs(here(20, 50) - 8) < 0.05, `${here(20, 50)}`);
+  assert.equal(here(150, 50), 5);
 });

@@ -86,7 +86,7 @@ Type a name in **Find a town** (`Fryeburg`, or `Portland, ME`), or click or tap 
 that has no report dot. The map marks the place, and a card beside it shows:
 
 - the mapped amount there, read from the same grid as the shading, so zooming does not change it;
-- what MRMS alone has there, when the MRMS rainfall background is ticked;
+- what MRMS or NOHRSC alone has there, when that background is ticked;
 - the five nearest reports in use, with distance, direction, observer type and time.
 
 The mark is part of the saved PNG; press **Clear** on the card to remove it. **Town amounts**, below
@@ -148,8 +148,8 @@ between 25 and 40 km from the nearest report, so farther out the map shows MRMS 
 - **Statements may leave out light amounts.** The GYX rainfall tables of 7 December 2026 listed
   nothing under 1.00 in, so a reports-only map could not show less than that.
 - Terrain adjustment is off while the background is on: MRMS already has terrain detail.
-- **Snowfall has no such option.** In testing, MRMS lost much of the snow between radars and behind
-  blocked beams.
+- **Snowfall uses NOHRSC instead** (next section). In testing, MRMS lost much of the snow between
+  radars and behind blocked beams.
 
 Tested on morning CoCoRaHS and COOP totals for 10 rain events (GYX, BOX, ALY and BTV, May to
 November 2026), predicting held-out reports:
@@ -163,6 +163,41 @@ November 2026), predicting held-out reports:
 
 The period for each event (24 or 48 hours) was matched using the event's average reported total,
 which may flatter MRMS a little. Scores are at places that have observers.
+
+## NOHRSC Snowfall Background
+
+On a **Snowfall** map, tick **NOHRSC snowfall background** under Analysis. NOHRSC's National Snowfall
+Analysis (version 2) then fills the map, and PNS and LSR reports take its place where there are any: with **Keep
+reported amounts** on, the shading at a report is the report's own amount. Around it, the report's
+difference from NOHRSC is spread and fades out between 25 and 40 km from the nearest report, so that one report
+does not leave a single odd cell.
+
+- **The period** starts at the storm's start date (local midnight) and ends when three quarters of the
+  reports had been taken, both to the nearest 6 hour mark NOHRSC uses (00, 06, 12 and 18 UTC). The line
+  under the checkbox says what was used and how the analysis compares with the reports. Another length
+  or ending time can be chosen beside it.
+- **Which files.** The fewest published files that fit are added, such as 6 h + 24 h for 30 hours. NOHRSC's 24
+  and 48 hour files are not the sum of its 6 hour ones: for the 24 hours to 00 UTC on 17 December 2026
+  they differed by 0.8 in on average in the Northeast.
+- **Before any snowfall is reported**, the Snowfall map shows the analysis alone and says so, if it has
+  0.1 in or more over at least a tenth of the area. Search again to pick up new reports.
+- **How fresh it is.** The site copies NOHRSC's files every 6 hours, so the newest analysis can be
+  several hours old. When reports are later than that, the page says so.
+- Terrain adjustment is off while the background is on. The 48 contiguous states only.
+
+Tested on three storms (25 January, 22 February and 16 December 2026; New York and New England), mapping from a
+few reports picked at random and comparing with the later half of the rest, 8 times each. Average miss at places
+both maps cover:
+
+| Reports in | Reports Only | Reports on NOHRSC |
+|---|---|---|
+| 10 | 2.3, 4.6, 1.7 in | 2.0, 3.5, 0.9 in |
+| 30 | 2.2, 3.5, 1.8 in | 2.0, 2.7, 0.9 in |
+| 100 | 2.1, 2.5, 1.5 in | 1.8, 2.3, 1.0 in |
+
+With 10 reports, a reports-only map reached under 40% of those places. **These scores flatter NOHRSC:** its
+final analysis already draws on many of the same observers, which it would not have had during the storm.
+Once hundreds of reports are in, the two are about even.
 
 ## NOHRSC Snowfall Analysis (NSA)
 
@@ -494,7 +529,7 @@ node --test        # Node 20.3 or newer; no packages to install
 | `index.html`, `styles.css`, `js/app.js` | the dashboard |
 | `js/reports.js` | PNS and LSR parsing (snow, rain, snow depth, wind), units, time windows, combining |
 | `js/mrms.js` | MRMS: choosing and reading files, adding them up, making reports from blocks |
-| `js/nsa.js`, `tools/nsa.mjs` | NOHRSC snowfall analysis: reading the site's copies, and making them |
+| `js/nsa.js`, `tools/nsa.mjs` | NOHRSC snowfall analysis: reading the site's copies, matching a storm's period, and making the copies |
 | `tools/nsa-storms.txt` | past storms to keep snowfall analyses for |
 | `js/archive.js` | archive requests, their queue and cache |
 | `js/airports.js` | peak gusts from airport observations |

@@ -128,6 +128,22 @@
           </label>
           <label><span>ending <span class="hint">(optional)</span></span> <input type="datetime-local" id="bgend" step="3600"></label>
         </div>
+        <div id="snowbox" class="set" hidden>
+          <label title="The reports' differences from the NOHRSC analysis are interpolated and added to it, so the analysis fills the gaps and reports take its place where there are any"><input type="checkbox" id="snowbg">NOHRSC snowfall background</label>
+          <label>NOHRSC period
+            <select id="snowhours">
+              <option value="auto">From the storm’s start</option>
+              <option value="6">6 hours</option>
+              <option value="12">12 hours</option>
+              <option value="24">24 hours</option>
+              <option value="48">48 hours</option>
+              <option value="72">72 hours</option>
+            </select>
+          </label>
+          <label>ending
+            <select id="snowend"><option value="auto">When the reports were taken</option></select>
+          </label>
+        </div>
         <p id="bgnote" class="hint" hidden></p>
         <p id="timenote" class="warn" hidden></p>
         <p id="fellnote" class="warn" hidden></p>

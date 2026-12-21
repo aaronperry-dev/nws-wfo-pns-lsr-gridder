@@ -1,8 +1,8 @@
 // NOHRSC National Snowfall Analysis, from the copies the build puts in nsa/ (tools/nsa.mjs).
 //
 // NOHRSC publishes 6, 24 and 48 hour totals (and 72, not used here). A 12 hour total is the sum
-// of two 6 hour ones. The analysis already draws on observers' reports, and it is shown as it is:
-// none of the page's PNS or LSR reports go into it.
+// of two 6 hour ones. The analysis already draws on observers' reports. On its own it is shown as it
+// is; as a background, the page's PNS and LSR reports are laid over it (see app.js).
 
 export const SOURCE = "NOHRSC National Snowfall Analysis";
 export const DURATIONS = [6, 12, 24, 48];
@@ -48,6 +48,58 @@ export async function decode(bytes, grid) {
 /** The total for `hours` ending at `end`. `get(name)` returns a file's bytes. */
 export async function total(index, hours, end, get) {
   const grids = await Promise.all(parts(hours, end).map(async name => decode(await get(name), index.grid)));
+  const sum = grids[0];
+  for (const other of grids.slice(1)) for (let i = 0; i < sum.length; i++) sum[i] += other[i];
+  return sum;
+}
+
+// ------------------------------------------------------------------ any period, as a background
+
+const SIX = 6 * HOUR;
+export const LONGEST = 16 * 24 * HOUR;
+
+/**
+ * The stored files that add up to [from, to], both on 6 hour marks (UTC): [{hours, end}], oldest
+ * first, or null when they cannot be made up. As few files as possible: a 24 or 48 hour analysis is
+ * not the sum of the 6 hour ones but is made anew, with the daily observers' totals in it. Of equal
+ * choices, long files ending at 12 UTC come first, as they hold the morning readings.
+ */
+export function plan(index, from, to) {
+  if (!(to > from) || to - from > LONGEST || from % SIX || to % SIX) return null;
+  const have = Object.fromEntries(DURATIONS_STORED.map(h => [h, new Set((index.files[h] || []).map(timeOf))]));
+  const best = new Map([[from, { cost: 0, list: [] }]]);
+  for (let end = from + SIX; end <= to; end += SIX) {
+    for (const hours of DURATIONS_STORED) {
+      const before = best.get(end - hours * HOUR);
+      if (!before || !have[hours].has(end)) continue;
+      const cost = before.cost + 1 + (hours > 6 && new Date(end).getUTCHours() !== 12 ? 0.01 : 0);
+      if (!(best.get(end)?.cost <= cost)) best.set(end, { cost, list: [...before.list, { hours, end }] });
+    }
+  }
+  return best.get(to)?.list ?? null;
+}
+
+/**
+ * The period of the analysis that goes with a storm's snowfall reports, on 6 hour marks: from the
+ * storm's start (`start`), or the `hours` before its end if given, to when the reports' totals were
+ * complete (`end`). An end the site has no analysis for yet is moved back to the newest it can make up.
+ * Returns {from, to, files, short}, `short` when it was moved back, or null when there is nothing.
+ */
+export function backgroundPeriod(index, { start, end, hours = 0 }) {
+  const near = ms => Math.round(ms / SIX) * SIX;
+  const wanted = Math.max(near(end), hours ? 0 : near(start) + SIX);
+  for (let to = wanted; to > wanted - 4 * 24 * HOUR; to -= SIX) {
+    const from = hours ? to - hours * HOUR : near(start);
+    if (to <= from) return null;
+    const files = plan(index, from, to);
+    if (files) return { from, to, files, short: to < wanted };
+  }
+  return null;
+}
+
+/** Inches over some files of a plan. `get(name)` returns a file's bytes. */
+export async function sumOf(index, files, get) {
+  const grids = await Promise.all(files.map(async f => decode(await get(fileName(f.hours, f.end)), index.grid)));
   const sum = grids[0];
   for (const other of grids.slice(1)) for (let i = 0; i < sum.length; i++) sum[i] += other[i];
   return sum;

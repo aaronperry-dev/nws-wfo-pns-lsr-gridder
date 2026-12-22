@@ -53,10 +53,10 @@ test("each office decides for itself, and one without the effect is fitted as be
 
 test("a map and its score both use the ridge effect", () => {
   const stations = storm(6), all = stations.map((_, i) => i);
-  const settings = { method: "natural", smooth: "Standard", terrain: true };
+  const settings = { method: "natural", smooth: "Standard", terrain: true, peaks: true };
   const plain = crossValidate(stations, all, settings), crested = crossValidate(stations, all, { ...settings, ridges: true });
   assert.ok(crested.mae < plain.mae * 0.8, `${crested.mae} against ${plain.mae}`);
-  const options = { wide: 200, tall: 220, method: "natural", smooth: "Standard", terrain: true, elevation: height };
+  const options = { wide: 200, tall: 220, method: "natural", smooth: "Standard", terrain: true, elevation: height, peaks: true };
   const at = (field, x, y) => field.grid[Math.floor(y / field.cell) * field.nx + Math.floor(x / field.cell)];
   const without = buildField(stations, options), with_ = buildField(stations, { ...options, ridge: (x, y) => above(x, y) });
   const step = field => at(field, 80, 110) - at(field, 100, 110);       // ridge crest against the flat

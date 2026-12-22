@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildField, crossValidate, fitTerrain, fitTrend, fitVariogram } from "../js/analysis.js";
+import { buildField, crossValidate, fitDrift, fitTerrain, fitTrend, fitVariogram } from "../js/analysis.js";
 import { analyze } from "../js/grid.js";
 import { metres, tilesFor } from "../js/terrain.js";
 import { combine, parseLsr, partialReports } from "../js/reports.js";
@@ -52,7 +52,7 @@ test("terrain adjustment helps when elevation matters and never extrapolates upw
   }
   const high = buildField(sloped, { ...area, method: "barnes", terrain: true, fine: true, elevation: () => 5000 });
   const top = buildField(sloped, { ...area, method: "barnes", terrain: true, fine: true,
-                                   elevation: () => high.trend.maxZ });
+                                   elevation: () => 700 });
   assert.deepEqual(finite(high.grid).slice(0, 50), finite(top.grid).slice(0, 50));
   assert.ok(high.cell < 1.5);
 });
@@ -62,7 +62,7 @@ test("the leave-one-out shortcut equals rerunning the analysis without the repor
     const others = sloped.filter((_, i) => i !== t), c = 0.001;
     const direct = analyze(others, { nx: 1, ny: 1, x0: sloped[t].x - c / 2, y0: sloped[t].y - c / 2,
                                      cell: c, length: 18, radius: 40 })[0];
-    const got = crossValidate(sloped, [t], { method: "barnes", smooth: "Standard" });
+    const got = crossValidate(sloped, [t], { method: "barnes", smooth: "Standard", peaks: true, cell: 1e-3 });
     assert.ok(Math.abs(got.mae - Math.abs(direct - sloped[t].v)) < 1e-3);
   }
 });
@@ -98,10 +98,13 @@ test("a terrain effect that cannot be told apart from zero is not applied", () =
   const noise = scatter(60, (s, random) => 8 + 4 * (random() - 0.5));
   const options = { ...area, method: "kriging", elevation: () => 500 };
   const asked = buildField(noise, { ...options, terrain: true });
-  assert.equal(asked.trend.reliable, false);
-  assert.equal(asked.applied, false);
-  assert.deepEqual(asked.grid, buildField(noise, options).grid);
-  const score = terrain => crossValidate(noise, [0, 5, 9], { method: "kriging", terrain }).mae;
+  // for amounts it is cut down instead, by how uncertain it is
+  assert.ok(Math.max(Math.abs(asked.drift.low), Math.abs(asked.drift.high)) < 0.15, JSON.stringify(asked.drift));
+  const wind = buildField(noise, { ...options, terrain: true, peaks: true });
+  assert.equal(wind.trend.reliable, false);
+  assert.equal(wind.applied, false);
+  assert.deepEqual(wind.grid, buildField(noise, { ...options, peaks: true }).grid);
+  const score = terrain => crossValidate(noise, [0, 5, 9], { method: "kriging", terrain, peaks: true }).mae;
   assert.equal(score(true), score(false));
   assert.equal(buildField(sloped, { ...options, terrain: true }).applied, true);
 });
@@ -147,7 +150,7 @@ test("with reported amounts kept, each report's pixel shows what was reported", 
   const at = (f, s) => f.grid[Math.floor(s.y / f.cell) * f.nx + Math.floor(s.x / f.cell)];
   assert.equal(plain.kept, 0);
   assert.ok(kept.kept >= 4 && kept.cell < plain.cell);
-  assert.ok(at(plain, stations[150]) < 20, "smoothing loses a lone large amount");
+  assert.ok(at(plain, stations[150]) < 27, "smoothing loses a lone large amount");
   assert.equal(at(kept, stations[150]), 30);
   assert.equal(at(kept, stations[151]), 3);              // two reports in one pixel: their middle
   const pixels = new Map();
@@ -285,4 +288,32 @@ test("many reports are spread from the nearest of them with the same result as a
     const got = f.grid[Math.floor(y / f.cell) * f.nx + Math.floor(x / f.cell)];
     assert.ok(Math.abs(got - 3 - Math.sin(x / 90)) < 0.15, `${got} at ${x}, ${y}`);
   }
+});
+
+test("without a background, sparse reports are joined up and shaded to one flowing edge", () => {
+  const stations = [{ x: 200, y: 200, z: 0, v: 2.7 }, { x: 290, y: 215, z: 0, v: 2.4 }, { x: 375, y: 200, z: 0, v: 1.5 }];
+  for (const method of ["kriging", "natural", "barnes"]) for (const keep of [false, true]) {
+    const f = buildField(stations, { wide: 600, tall: 400, method, smooth: "Standard", keep });
+    const at = (x, y) => f.grid[Math.floor(y / f.cell) * f.nx + Math.floor(x / f.cell)];
+    // the old circles of 40 km left a gap here
+    for (let x = 200; x <= 375; x += 5) assert.ok(at(x, 205) > 1.4 && at(x, 205) < 2.71, `${method} ${at(x, 205)} at ${x}`);
+    // past the last report the amount stays near its own, with no ring of the others' average round it
+    assert.ok(at(415, 200) < 1.85, `${method} ${at(415, 200)}`);
+    assert.ok(Number.isNaN(at(590, 200)) && Number.isNaN(at(20, 200)));
+    // the top edge between the reports sags by less than 8 km, where circles met in notches
+    const top = x => { let y = 1; while (Number.isNaN(at(x, y))) y++; return y; };
+    assert.ok(Math.abs(top(200) - 2 * top(245) + top(290)) < 16);
+  }
+});
+
+test("snowfall's elevation effect is found region by region, and not beyond the reports' heights", () => {
+  const drift = fitDrift(sloped);
+  assert.ok(drift.low > 0.7 && drift.high < 0.9 && drift.share === 1, JSON.stringify([drift.low, drift.high, drift.share]));
+  assert.equal(drift.lift(100, 100, 5000), drift.lift(100, 100, 3000));
+  // regions with opposite effects, 500 km apart, do not cancel out
+  const both = fitDrift([...west, ...east]);
+  assert.ok(both.lift(100, 100, 400) - both.lift(100, 100, 200) > 1.5);
+  assert.ok(both.lift(600, 100, 400) - both.lift(600, 100, 200) < -1.5);
+  assert.equal(fitDrift(scatter(15, s => s.z)), null);
+  assert.equal(fitDrift(sloped.map(s => ({ ...s, z: 100 }))), null);
 });

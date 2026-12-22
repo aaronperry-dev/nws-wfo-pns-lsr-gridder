@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildField, highestPerCell } from "../js/analysis.js";
+import { buildField, fitTerrain, highestPerCell } from "../js/analysis.js";
 import { layoutDots } from "../js/map.js";
 import { inArea } from "../js/areas.js";
 
@@ -19,9 +19,10 @@ test("gridding takes the highest gust and leaves the terrain fit alone", () => {
   const base = { wide: 150, tall: 150, smooth: "Standard", fine: false, keep: true, terrain: true,
                  elevation: () => 100, ground: "t" };
   for (const method of ["natural", "kriging", "barnes"]) {
-    const usual = buildField(stations, { ...base, method }), peaks = buildField(stations, { ...base, method, peaks: true });
-    assert.deepEqual(peaks.trend, { ...usual.trend, without: peaks.trend.without }, method);
-    assert.equal(peaks.trend.slope, usual.trend.slope, method);
+    const peaks = buildField(stations, { ...base, method, peaks: true });
+    const usual = fitTerrain(stations).trend;                // every report, not only the highest of a cell
+    assert.equal(peaks.trend.slope, usual.slope, method);
+    assert.equal(peaks.trend.margin, usual.margin, method);
     const at = f => f.grid[Math.floor(101.3 / f.cell) * f.nx + Math.floor(101.3 / f.cell)];
     assert.ok(Math.abs(at(peaks) - 70) < 0.5, `${method} ${at(peaks)}`);
   }

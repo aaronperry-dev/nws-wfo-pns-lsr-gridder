@@ -7,6 +7,7 @@ import { drawMap, spotAt, valueIn, mapBox, probe, stationsFor } from "./map.js";
 import { HOUR, LATENCY, SOURCE as MRMS_NAME, accumulate, blockKm, domainOf, locator, matchPeriod, period as mrmsPeriod, reportsEnd, sampler as mrmsSampler, shareAt, toReports } from "./mrms.js";
 import { SOURCE as NSA_NAME, backgroundPeriod, cellsIn, endTimes, sampler as nsaSampler, smoothSampler, stampOf, statedPeriod, sumOf, timeOf, total as nsaTotal } from "./nsa.js";
 import { loadTerrain } from "./terrain.js";
+import { datesOf, getDaily, insideRings, settle, withDaily } from "./daily.js";
 import { placeByName } from "./places.js";
 import { airportsIn, byWater, extrasIn, nearby, only, placesIn, statesIn } from "./gazetteer.js";
 import { findTowns, insideTest, nameSpot, nearestReports, statesFor, townsIn } from "./towns.js";
@@ -832,6 +833,8 @@ const nsaFile = signal => async name => {
 /** The NOHRSC period for these snowfall reports (or, without any, for the storm dates). */
 function snowPeriod(reports) {
   const { from, to } = data.window, choice = $("snowhours").value, chosen = $("snowend").value, said = statedPeriod(reports);
+  const daily = choice === "auto" && (chosen === "auto" || !chosen) && reports.length ? dailyNow() : null;
+  if (daily) return backgroundPeriod(nsaIndex, { start: daily.from, end: daily.to });
   const end = /^\d{10}$/.test(chosen) ? timeOf(chosen) : chosen === "newest" || !reports.length ? Math.min(to, Date.now()) : reportsEnd(reports);
   return backgroundPeriod(nsaIndex, { start: from, end, hours: choice === "auto" ? 0 : Number(choice), stated: said?.hours ?? 0 });
 }
@@ -848,7 +851,7 @@ function fillSnowEnds() {
 /** NOHRSC's analysis for the snowfall map: like backgroundFor, null until it is there. */
 function snowBackground() {
   const reports = used();
-  const key = JSON.stringify(["nsa", $("snowhours").value, $("snowend").value, reports.length ? reportsEnd(reports) : 0, statedPeriod(reports)?.hours ?? 0]);
+  const key = JSON.stringify(["nsa", $("snowhours").value, $("snowend").value, reports.length ? reportsEnd(reports) : 0, statedPeriod(reports)?.hours ?? 0, reports.length ? dailyNow()?.to ?? 0 : 0]);
   if (data.snowbg?.key === key) {
     const got = data.snowbg.value;
     // the comparison follows the reports in use; the analysis itself does not
@@ -990,7 +993,9 @@ function heading(background) {
              detail: `${NSA_NAME}. No PNS or LSR snowfall reports yet.` };
   }
   let time;
+  const daily = $("complete").checked && cutoff() !== null ? null : dailyNow();
   if (background) time = span(background.from, background.to, tz);
+  else if (daily) time = span(daily.from, daily.to, tz);
   else {
     const dates = query.start === query.end ? `Storm of ${query.start}` : `From ${query.start} thru ${query.end}`;
     const after = $("complete").checked ? cutoff() : null;
@@ -1129,6 +1134,7 @@ function render() {
   renderMap();
   renderTiming();
   renderFallen();
+  renderDaily();
   renderPoint();
   renderTowns();
   renderStats();
@@ -1149,9 +1155,59 @@ function render() {
 // ------------------------------------------------------------ analysis choices
 
 /** One row per place for an element, from the observers that are ticked. */
-const locations = name => remember(data.combined, `${name}|${[...groups].sort()}|${$("highest").checked}`,
-  () => combine(select(data.reports, { element: name, from: data.window.from, to: data.window.to, groups }),
-                { highest: $("highest").checked }));
+const locations = name => {
+  const daily = name === "snow" ? dailyFor() : null;
+  const found = remember(data.combined, `${name}|${[...groups].sort()}|${$("highest").checked}`,
+    () => combine(select(data.reports, { element: name, from: data.window.from, to: data.window.to, groups }),
+                  { highest: $("highest").checked }));
+  if (!daily || !found.length) return found;
+  return remember(data.combined, `daily|${[...groups].sort()}|${$("highest").checked}`, () => {
+    const wanted = s => groups.has(sourceGroup(s.source)) && insideRings(data.base.area, s);
+    daily.did = withDaily(found, daily.settled, daily.ends, wanted);
+    return daily.did.rows;
+  });
+};
+
+// ------------------------------------------------------------ daily stations
+
+/** Daily snowfall of the area's stations, or null when it is off, still loading or not to be had. */
+function dailyFor() {
+  if (!$("daily").checked || data.nsa) return null;
+  if (data.daily) return data.daily.settled ? data.daily : null;
+  if (data.dailyLoading || !data.reports.some(r => r.element === "snow")) return null;
+  data.dailyLoading = true;
+  const mine = data, { window: w, office, area } = mine, tz = office.tz;
+  (async () => {
+    const dates = datesOf(w.from, Math.min(w.to, Date.now()), tz);
+    const states = area.states ? [...area.states].sort() : await statesIn(office.bounds);
+    if (!dates.length) throw new Error("no morning of these dates has been observed yet");
+    const got = await getDaily(states, dates, AbortSignal.timeout(90000));
+    const seven = date => { const [y, m, d] = date.split("-").map(Number); return zonedToUtc(y, m, d, 7, 0, tz); };
+    const ends = got.dates.map(seven);
+    return { settled: settle(got.stations), ends, from: ends[0] - 24 * HOUR, to: ends[ends.length - 1], failed: got.failed };
+  })().catch(error => ({ error: error.message })).then(result => {
+    mine.daily = result;
+    mine.dailyLoading = false;
+    if (data === mine) render();
+  });
+  return null;
+}
+/** The daily stations behind the current map, once they are. */
+const dailyNow = () => (element === "snow" && !data.snowAlone ? dailyFor() : null);
+
+function renderDaily() {
+  const line = $("dailynote"), snow = element === "snow" && !data.nsa && !data.snowAlone;
+  $("dailyrow").hidden = !snow;
+  line.hidden = !snow || !$("daily").checked;
+  if (line.hidden) return;
+  const daily = data.daily, did = daily?.did, tz = data.office.tz;
+  line.className = daily?.error ? "warn" : "hint";
+  line.textContent = !daily ? "Getting daily CoCoRaHS and COOP stations…"
+    : daily.error ? `No daily stations: ${daily.error}. 24 hour amounts are mapped as they were reported and may hold only part of the storm.`
+    : did ? `Daily stations, ${when(daily.from, tz)} to ${when(daily.to, tz, true)}: ${did.summed} 24 hour amounts were raised or lowered to the station's total for these days, ${did.added} stations were added (those with no snow have no dot)`
+      + `${did.short ? `, ${did.short} reports lack a day that had snow nearby and are set aside` : ""}${did.odd ? `, ${did.odd} unlikely values were not used` : ""}.`
+      + (daily.failed ? ` ${daily.failed} requests failed, so some stations are missing.` : "") : "";
+}
 
 /** The value for `key`, worked out only the first time. */
 function remember(map, key, work) {
@@ -1177,7 +1233,7 @@ function markEarly() {
   $("cutofflabel").textContent = ELEMENTS[element]?.total === false ? "Use reports after" : element === "precip" ? "Rain ended" : "Snow ended";
   const partial = on && at === null && element === "snow"
     ? partialReports(rows.filter(r => !leftOut().has(r.key))) : null;
-  rows = rows.map(r => ({ ...r, early: on && (at !== null ? r.last < at : Boolean(partial?.has(r.key))) }));
+  rows = rows.map(r => ({ ...r, early: on && (at !== null ? r.last < at : Boolean(r.short || partial?.has(r.key))) }));
   const dropped = rows.filter(r => r.early).length;
   const count = `${dropped} location${dropped === 1 ? " is" : "s are"}`;
   $("cutoff").disabled = !on;
@@ -1639,7 +1695,7 @@ async function start() {
     show: next => { zoom = next; renderMap(); },
     zoomIn: $("zoomin"), zoomOut: $("zoomout"), reset: $("zoomreset"),
   });
-  for (const id of ["extent", "smooth", "shading", "clip", "keep", "complete", "method", "terrain", "fine", "background", "bghours", "bgend", "snowbg", "snowhours", "snowend", "highest", "offshore", "ridges"]) {
+  for (const id of ["daily", "extent", "smooth", "shading", "clip", "keep", "complete", "method", "terrain", "fine", "background", "bghours", "bgend", "snowbg", "snowhours", "snowend", "highest", "offshore", "ridges"]) {
     $(id).onchange = render;
   }
   $("terrain").onchange = () => { terrainChoice.set(`${element}`, $("terrain").checked); render(); };

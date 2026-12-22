@@ -523,12 +523,13 @@ export function drawMap(canvas, options) {
   // then amounts. Nothing is drawn on top of something placed before it.
   const showDots = options.dots !== false;
   const dots = [];
-  for (const p of points) {
+  const spoken = points.filter(p => !p.quiet);        // stations with no snow shape the shading without a dot
+  for (const p of spoken) {
     const [x, y] = g.px(p.lon, p.lat);
     if (x >= 0 && x <= W && y >= HEAD && y <= HEAD + f.height) dots.push({ x, y, p, out: excluded.has(p.key) });
   }
   // dots shrink as they crowd; zoomed in, only the ones in view count
-  const crowd = window_.k > 1 ? dots.length : points.length;
+  const crowd = window_.k > 1 ? dots.length : spoken.length;
   const radiusPx = crowd > 2500 ? 2.2 : crowd > 600 ? 2.8 : 3.6;
   const ring = radiusPx < 3 ? 0.9 : 1.2;          // white edge that parts a dot from like-coloured shading
   const spacing = crowd > 2500 ? 11 : crowd > 600 ? 10 : 2 * radiusPx + 2.5;

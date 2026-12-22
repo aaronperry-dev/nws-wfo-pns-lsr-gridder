@@ -3,7 +3,14 @@
 // the office that reported them.
 import { analyze, SMOOTH } from "./grid.js";
 
-const FADE_START = 25, FADE_END = 40;  // km from a report over which its correction of a background fades out
+// How the reports' differences from a background are spread. Two reports' differences are alike by
+// e^(-d / near) over short distances, plus a `share` as large that falls smoothly to nothing
+// at `far` km; `noise` is the part of a difference that is the report's own. All are relative, so the
+// weights do not depend on the size of the storm. Chosen on five storms (see the README).
+const SPREAD = { near: 15, far: 150, share: 0.5, noise: 0.3 };
+const SPREAD_NEAR = 32;                // reports used at once when there are too many to take together
+const SPREAD_ALL = 1600;               // up to this many are taken together
+const DETAIL_START = 15, DETAIL_END = 40;  // km from a report over which a method's own detail eases out
 const NEIGHBOURS = 32;                 // reports used by each kriging estimate
 const KRIGE_REACH = 40;                // km from a report that kriged shading may extend
 // Share of the fitted report-to-report noise that kriging smooths away. Half follows the
@@ -670,7 +677,11 @@ function computeField(all, options) {
   const ridge = options.ridge ?? null;
   const terrain = !background && options.terrain && elevation ? fitTerrain(stations, Boolean(ridge)) : null;
   const lift = terrain?.lift ?? null;
-  const value = background ? s => s.v - s.b : lift ? s => s.v - lift(s.x, s.y, s.z, s.r) : s => s.v;
+  // with a background, the methods below only add what is left of the differences once spread
+  const correct = background ? spreadOf(stations, stations.map(s => s.v - s.b), base.cell) : null;
+  const left = background && method !== "kriging" ? new Map(stations.map(s => [s, s.v - s.b - correct(s.x, s.y)])) : null;
+  if (background && !left) return onBackground(stations, correct, null, base, options, { trend: null, offices: null, applied: false });
+  const value = left ? s => left.get(s) : lift ? s => s.v - lift(s.x, s.y, s.z, s.r) : s => s.v;
   const fits = { trend: terrain?.trend ?? null, offices: terrain?.offices ?? null, applied: Boolean(lift) };
   // the terrain fit above sees every report; only what is gridded keeps one per cell
   const gridded = options.peaks && !background ? highestPerCell(stations, base.cell).map(i => stations[i]) : stations;
@@ -693,7 +704,7 @@ function computeField(all, options) {
     }
   }
   const keep = Boolean(options.keep) && stations.length > 0;
-  if (background) return onBackground(stations, grid, base, options, fits);
+  if (background) return onBackground(stations, correct, grid, base, options, fits);
   if (!lift && !keep && !options.fine && !(summits.length && heights)) {
     for (let i = 0; i < grid.length; i++) if (grid[i] < 0) grid[i] = 0;
     return { grid, sd, ...base, ...fits, kept: 0 };
@@ -725,19 +736,103 @@ function computeField(all, options) {
 }
 
 // ------------------------------------------------------------ reports on a background
+// The background is a first guess and the reports correct it (statistical interpolation, the method
+// weather analyses use). Away from reports the best guess of the correction is nothing, so it dies
+// away by itself: gradually, at a rate set by SPREAD, and with reports near each other acting as one.
+// It is never held level and then cut off, which draws a ring around every isolated report.
 
-/** How much of the reports' correction applies this far (km) from the nearest of them. */
-export const fade = d => Math.max(0, Math.min(1, (FADE_END - d) / (FADE_END - FADE_START)));
+/** How alike two differences from the background are, `d` km apart (1 + share at none). */
+export function alike(d) {
+  const near = Math.exp(-d / SPREAD.near);
+  if (d >= SPREAD.far) return near;
+  const t = 1 - d / SPREAD.far;
+  return near + SPREAD.share * t * t * t * t * (4 * d / SPREAD.far + 1);
+}
 
-/** The background everywhere it exists, plus the interpolated differences near reports. */
-function onBackground(stations, differences, base, { wide, tall, fine, keep, background }, fits) {
-  const find = neighbourFinder(stations);
-  const change = new Float32Array(base.nx * base.ny);
-  for (let j = 0; j < base.ny; j++) {
-    for (let i = 0; i < base.nx; i++) {
-      const [[d]] = find((i + 0.5) * base.cell, (j + 0.5) * base.cell, 1);
-      const k = j * base.nx + i, difference = differences[k];
-      change[k] = Number.isNaN(difference) ? 0 : difference * fade(d);
+/** Cholesky factor (lower triangle, row-major) of the covariances of some sites. */
+function spreadFactor(sites) {
+  const n = sites.length, L = new Float64Array(n * n);
+  for (let i = 0; i < n; i++) {
+    const row = i * n, s = sites[i];
+    for (let j = 0; j <= i; j++) {
+      const other = j * n;
+      let v = i === j ? 1 + SPREAD.share + SPREAD.noise / s.n : alike(distance(s.x - sites[j].x, s.y - sites[j].y));
+      for (let k = 0; k < j; k++) v -= L[row + k] * L[other + k];
+      L[row + j] = i === j ? Math.sqrt(Math.max(v, 1e-9)) : v / L[other + j];
+    }
+  }
+  return L;
+}
+
+/** Weights w such that the correction at a place is the sum of w[i] * alike(distance to site i). */
+function spreadWeights(sites) {
+  const n = sites.length, L = spreadFactor(sites), w = Float64Array.from(sites, s => s.v);
+  for (let i = 0; i < n; i++) {
+    let v = w[i];
+    for (let k = 0; k < i; k++) v -= L[i * n + k] * w[k];
+    w[i] = v / L[i * n + i];
+  }
+  for (let i = n - 1; i >= 0; i--) {
+    const v = w[i] /= L[i * n + i];
+    for (let k = 0; k < i; k++) w[k] -= L[i * n + k] * v;
+  }
+  return w;
+}
+
+/** Reports sharing a grid cell as one site at their mean place, with their mean value and number. */
+function sitesOf(stations, values, cell) {
+  const cells = new Map();
+  stations.forEach((s, i) => {
+    const key = `${Math.floor(s.x / cell)},${Math.floor(s.y / cell)}`;
+    const c = cells.get(key) || cells.set(key, { x: 0, y: 0, v: 0, n: 0 }).get(key);
+    c.x += s.x; c.y += s.y; c.v += values[i]; c.n++;
+  });
+  return [...cells.values()].map(c => ({ x: c.x / c.n, y: c.y / c.n, v: c.v / c.n, n: c.n }));
+}
+
+/** Returns (x, y) -> the correction of the background there, from the reports' differences from it. */
+function spreadOf(stations, values, cell) {
+  const sites = sitesOf(stations, values, cell);
+  const total = (list, w, x, y) => {
+    let sum = 0;
+    for (let i = 0; i < list.length; i++) sum += w[i] * alike(distance(list[i].x - x, list[i].y - y));
+    return sum;
+  };
+  if (sites.length <= SPREAD_ALL) {
+    const w = spreadWeights(sites);
+    return (x, y) => total(sites, w, x, y);
+  }
+  const find = neighbourFinder(sites);
+  return (x, y) => {
+    const near = find(x, y, SPREAD_NEAR);
+    if (near[0][0] >= SPREAD.far) return 0;
+    const list = near.map(([, i]) => sites[i]);
+    return total(list, spreadWeights(list), x, y);
+  };
+}
+
+/** How much of a method's own detail applies this far (km) from the nearest report: level at both ends. */
+const ease = d => {
+  const t = Math.max(0, Math.min(1, (DETAIL_END - d) / (DETAIL_END - DETAIL_START)));
+  return t * t * (3 - 2 * t);
+};
+
+/** The background everywhere it exists, plus the reports' correction of it. `detail` may be null. */
+function onBackground(stations, correct, detail, base, { wide, tall, fine, keep, background }, fits) {
+  // the correction is smooth, so every other cell is plenty
+  const step = 2, cols = Math.ceil(base.nx / step) + 1, lines = Math.ceil(base.ny / step) + 1;
+  const change = new Float32Array(cols * lines);
+  for (let j = 0; j < lines; j++) {
+    for (let i = 0; i < cols; i++) change[j * cols + i] = correct((i * step + 0.5) * base.cell, (j * step + 0.5) * base.cell);
+  }
+  let own = null;
+  if (detail) {
+    const find = neighbourFinder(stations);
+    own = new Float32Array(detail.length);
+    for (let j = 0, k = 0; j < base.ny; j++) {
+      for (let i = 0; i < base.nx; i++, k++) {
+        if (detail[k] === detail[k]) own[k] = detail[k] * ease(find((i + 0.5) * base.cell, (j + 0.5) * base.cell, 1)[0][0]);
+      }
     }
   }
   const size = Math.max(fine ? 0.4 : 0.8, wide / (fine ? 1440 : 720));
@@ -747,7 +842,9 @@ function onBackground(stations, differences, base, { wide, tall, fine, keep, bac
     for (let i = 0; i < out.nx; i++) {
       const first = background((i + 0.5) * out.cell, (j + 0.5) * out.cell);
       if (Number.isNaN(first)) continue;
-      field[j * out.nx + i] = Math.max(0, first + between(change, base.nx, base.ny, (i + 0.5) * ratio - 0.5, (j + 0.5) * ratio - 0.5));
+      const u = (i + 0.5) * ratio - 0.5, v = (j + 0.5) * ratio - 0.5;
+      field[j * out.nx + i] = Math.max(0, first + between(change, cols, lines, u / step, v / step)
+                                          + (own ? between(own, base.nx, base.ny, u, v) : 0));
     }
   }
   const kept = keep ? restore(field, stations, out) : 0;
@@ -795,24 +892,53 @@ function barnesWithout(stations, targets, values, length, reach) {
 }
 
 /**
+ * Each target's difference from the background, as the map would have it without that report: spread
+ * from the reports nearest to it, then the method's own detail from what those have left over.
+ */
+function differenceWithout(stations, targets, { method, smooth }) {
+  const find = neighbourFinder(stations);
+  return targets.map(t => {
+    const { x, y } = stations[t], near = find(x, y, SPREAD_NEAR, t);
+    const list = near.map(([, i]) => stations[i]), values = list.map(s => s.v - s.b);
+    const correct = spreadOf(list, values, 1e-3);
+    const estimate = correct(x, y);
+    if (method === "kriging") return estimate;
+    const all = [stations[t], ...list], left = [0, ...list.map((s, i) => values[i] - correct(s.x, s.y))];
+    let detail;
+    if (method === "natural") [detail] = naturalWithout(all, [0], left, 1.5);
+    else {
+      const [length, radius] = SMOOTH[smooth];
+      [detail] = barnesWithout(all, [0], left, length, Math.max(3 * length, radius));
+      if (detail !== null) detail = limiter(all, left)(x, y, detail, 0);
+    }
+    return estimate + (detail ?? 0) * ease(near[0][0]);
+  });
+}
+
+/**
  * Average miss when each target station is predicted from all the others.
  * targets are indices into stations. Returns {mae, n}, or null with too few reports.
  */
 export function crossValidate(all, wanted, { method, smooth, terrain, background = false, peaks = false, cell = 1.5,
                                               ridges = false }) {
   if (all.length < 10 || !wanted.length) return null;
-  const fits = terrain && !background ? fitTerrain(all, ridges) : null;
+  if (background) {
+    const found = differenceWithout(all, wanted, { method, smooth });
+    const miss = wanted.reduce((sum, t, i) => sum + Math.abs(Math.max(0, all[t].b + found[i]) - all[t].v), 0);
+    return { mae: miss / wanted.length, n: wanted.length };
+  }
+  const fits = terrain ? fitTerrain(all, ridges) : null;
   const lift = fits?.lift ?? null;
   // which fit each station belongs to, and its place in that fit
   const fitted = [];
   for (const { list, fit } of fits?.parts ?? []) {
     if (counts(fit)) list.forEach((i, at) => { fitted[i] = { fit, at }; });
   }
-  const chosen = peaks && !background ? highestPerCell(all, cell) : all.map((_, i) => i);
+  const chosen = peaks ? highestPerCell(all, cell) : all.map((_, i) => i);
   const place = new Map(chosen.map((i, k) => [i, k]));
   const stations = chosen.map(i => all[i]), own = chosen.map(i => fitted[i]);
   const targets = wanted.filter(i => place.has(i)).map(i => place.get(i));
-  const effect = stations.map(s => (background ? s.b : lift ? lift(s.x, s.y, s.z, s.r) : 0));
+  const effect = stations.map(s => (lift ? lift(s.x, s.y, s.z, s.r) : 0));
   const flat = stations.map((s, i) => s.v - effect[i]), z = stations.map(s => (lift ? s.z / 100 : 0));
   const crested = own.some(o => o?.fit.ridgeReliable);
   const r = stations.map(s => (crested ? s.r / 100 : 0));
@@ -841,7 +967,6 @@ export function crossValidate(all, wanted, { method, smooth, terrain, background
   // the same limit as on the map, on values with the terrain effect taken out
   const limit = method === "barnes" ? limiter(stations, flat) : null;
   let total = 0, n = 0;
-  const nearest = background ? neighbourFinder(stations) : null;
   targets.forEach((t, i) => {
     if (fromFlat[i] === null) return;
     // the target's own office is refitted without it
@@ -851,11 +976,6 @@ export function crossValidate(all, wanted, { method, smooth, terrain, background
     if (limit) {
       const ground = effect[t] + (mine ? change * (z[t] - mine.fit.meanZ / 100) + more * r[t] : 0);
       estimate = limit(stations[t].x, stations[t].y, estimate - ground, t) + ground;
-    }
-    // far from the other reports the map shows mostly the background, so score that
-    if (nearest) {
-      const [[d]] = nearest(stations[t].x, stations[t].y, 1, t);
-      estimate = effect[t] + (estimate - effect[t]) * fade(d);
     }
     total += Math.abs(Math.max(0, estimate) - stations[t].v);
     n++;

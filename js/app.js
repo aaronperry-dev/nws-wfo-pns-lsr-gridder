@@ -5,7 +5,7 @@ import { RAMPS, shade } from "./grid.js";
 import { crossValidate } from "./analysis.js";
 import { drawMap, spotAt, valueIn, mapBox, probe, stationsFor } from "./map.js";
 import { HOUR, LATENCY, SOURCE as MRMS_NAME, accumulate, blockKm, domainOf, locator, matchPeriod, period as mrmsPeriod, reportsEnd, sampler as mrmsSampler, shareAt, toReports } from "./mrms.js";
-import { SOURCE as NSA_NAME, backgroundPeriod, cellsIn, endTimes, mendEdges, sampler as nsaSampler, stampOf, statedPeriod, sumOf, timeOf, total as nsaTotal } from "./nsa.js";
+import { SOURCE as NSA_NAME, backgroundPeriod, cellsIn, endTimes, sampler as nsaSampler, smoothSampler, stampOf, statedPeriod, sumOf, timeOf, total as nsaTotal } from "./nsa.js";
 import { loadTerrain } from "./terrain.js";
 import { placeByName } from "./places.js";
 import { airportsIn, byWater, extrasIn, nearby, only, placesIn, statesIn } from "./gazetteer.js";
@@ -861,8 +861,8 @@ function snowBackground() {
     fillSnowEnds();
     const period = snowPeriod(reports);
     if (!period) throw new Error("this site holds no snowfall analysis for that period");
-    const { inches } = mendEdges(nsaIndex.grid, await sumOf(nsaIndex, period.files, nsaFile(running?.signal)));
-    return { ...period, at: nsaSampler(nsaIndex.grid, inches), hours: (period.to - period.from) / HOUR,
+    const inches = await sumOf(nsaIndex, period.files, nsaFile(running?.signal), { mend: true });
+    return { ...period, at: smoothSampler(nsaIndex.grid, inches), hours: (period.to - period.from) / HOUR,
              key: `nsa ${stampOf(period.from)} ${stampOf(period.to)} ${nsaIndex.updated}` };
   };
   load().then(value => ({ value }), error => ({ value: null, error: error.message })).then(result => {

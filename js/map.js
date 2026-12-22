@@ -53,9 +53,33 @@ function magnify(f, { k, x0, y0 }) {
 // the shading as one pixel per cell, kept while its grid is, so that moving about is quick
 const pictures = new WeakMap();
 
-function picture(grid, nx, ny, ramp) {
-  const found = pictures.get(grid);
+/**
+ * A grid at twice its width, with straight lines between its values, so that the edges of the colors run
+ * smoothly instead of in steps. Places with no value stay exactly those of the grid.
+ */
+export function doubled(grid, nx, ny) {
+  const out = new Float32Array(4 * nx * ny).fill(NaN);
+  for (let j = 0, q = 0; j < 2 * ny; j++) {
+    const own = j >> 1, other = Math.max(0, Math.min(ny - 1, own + (j & 1 ? 1 : -1)));
+    for (let i = 0; i < 2 * nx; i++, q++) {
+      const at = i >> 1, side = Math.max(0, Math.min(nx - 1, at + (i & 1 ? 1 : -1)));
+      const here = grid[own * nx + at];
+      if (here !== here) continue;
+      const b = grid[own * nx + side], c = grid[other * nx + at], d = grid[other * nx + side];
+      out[q] = 0.5625 * here + 0.1875 * (b === b ? b : here) + 0.1875 * (c === c ? c : here) + 0.0625 * (d === d ? d : here);
+    }
+  }
+  return out;
+}
+
+const DOUBLED = 1000;                // a grid already wider than this is fine enough as it is
+
+function picture(source, across, down, ramp) {
+  const found = pictures.get(source);
   if (found?.ramp === ramp) return found.canvas;
+  // peak winds keep their pixels: a strongest gust is not to be softened by its neighbours
+  const twice = ramp !== "wind" && across <= DOUBLED;
+  const grid = twice ? doubled(source, across, down) : source, nx = twice ? 2 * across : across, ny = twice ? 2 * down : down;
   const canvas = document.createElement("canvas");
   canvas.width = nx;
   canvas.height = ny;
@@ -74,7 +98,7 @@ function picture(grid, nx, ny, ramp) {
     image.data[4 * k + 3] = 255;
   }
   pen.putImageData(image, 0, 0);
-  pictures.set(grid, { ramp, canvas });
+  pictures.set(source, { ramp, canvas });
   return canvas;
 }
 

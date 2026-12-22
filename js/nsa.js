@@ -99,9 +99,16 @@ export function backgroundPeriod(index, { start, end, hours = 0, stated = 0 }) {
   return null;
 }
 
-/** Inches over some files of a plan. `get(name)` returns a file's bytes. */
-export async function sumOf(index, files, get) {
-  const grids = await Promise.all(files.map(async f => decode(await get(fileName(f.hours, f.end)), index.grid)));
+/**
+ * Inches over some files of a plan. `get(name)` returns a file's bytes. With `mend`, each file's false
+ * edge cells are mended before they are added: a cell four times too high in one file can pass for
+ * a believable one in the sum.
+ */
+export async function sumOf(index, files, get, { mend = false } = {}) {
+  const grids = await Promise.all(files.map(async f => {
+    const inches = await decode(await get(fileName(f.hours, f.end)), index.grid);
+    return mend ? mendEdges(index.grid, inches).inches : inches;
+  }));
   const sum = grids[0];
   for (const other of grids.slice(1)) for (let i = 0; i < sum.length; i++) sum[i] += other[i];
   return sum;
@@ -109,9 +116,11 @@ export async function sumOf(index, files, get) {
 
 /**
  * The analysis with its false edge cells mended. Cells beside a gap (the Canadian border, the coast) can
- * hold several times what the cells just inside have. Such a cell, more than twice the middle value
- * of the inner cells within two of it and an inch over, takes that value. Returns {inches, mended}.
+ * hold several times what the cells just inside have. Such a cell, more than EDGE.times the middle value
+ * of the inner cells within two of it and EDGE.over inches more, takes that value. Returns {inches, mended}.
+ * In the storms checked, true edge cells (lake shores too) stay within about 1.7 times.
  */
+const EDGE = { times: 1.75, over: 0.25 };
 export function mendEdges({ nx, ny }, inches) {
   const out = inches.slice(), gap = k => inches[k] !== inches[k];
   const edge = (i, j) => {
@@ -124,14 +133,14 @@ export function mendEdges({ nx, ny }, inches) {
   for (let j = 0; j < ny; j++) {
     for (let i = 0; i < nx; i++) {
       const v = inches[j * nx + i];
-      if (!(v > 1) || !edge(i, j)) continue;          // no value, or too little to stand an inch over anything
+      if (!(v > EDGE.over) || !edge(i, j)) continue;  // no value, or too little to stand out
       const inner = [];
       for (let b = Math.max(0, j - 2); b <= Math.min(ny - 1, j + 2); b++) {
         for (let a = Math.max(0, i - 2); a <= Math.min(nx - 1, i + 2); a++) if (!gap(b * nx + a) && !edge(a, b)) inner.push(inches[b * nx + a]);
       }
       if (inner.length < 3) continue;
       const middle = inner.sort((x, y) => x - y)[inner.length >> 1];
-      if (v > 2 * middle + 1) { out[j * nx + i] = middle; mended++; }
+      if (v > EDGE.times * middle + EDGE.over) { out[j * nx + i] = middle; mended++; }
     }
   }
   return { inches: out, mended };
@@ -163,6 +172,34 @@ export function sampler(grid, inches) {
       if (value === value) { sum += w * value; weight += w; }
     }
     return weight > 0.25 ? sum / weight : NaN;
+  };
+}
+
+/**
+ * The same, but rounded off between cells (a quadratic B-spline over the nearest three by three), with
+ * a value in just the same places. The cells are 4 km wide and in tenths of an inch, and straight lines
+ * between them give contours with corners. For the analysis as a background only.
+ */
+export function smoothSampler(grid, inches) {
+  const { nx, ny, lon0, lat0, d } = grid, plain = sampler(grid, inches);
+  const wide = [0, 0, 0], tall = [0, 0, 0];
+  const share = (to, t) => { to[0] = 0.5 * (0.5 - t) ** 2; to[1] = 0.75 - t * t; to[2] = 0.5 * (0.5 + t) ** 2; };
+  return (lat, lon) => {
+    const straight = plain(lat, lon);
+    if (straight !== straight) return NaN;
+    const u = (lon - lon0) / d - 0.5, v = (lat0 - lat) / d - 0.5, i = Math.round(u), j = Math.round(v);
+    share(wide, u - i);
+    share(tall, v - j);
+    let sum = 0, weight = 0;
+    for (let b = -1; b <= 1; b++) {
+      if (j + b < 0 || j + b >= ny) continue;
+      for (let a = -1; a <= 1; a++) {
+        if (i + a < 0 || i + a >= nx) continue;
+        const value = inches[(j + b) * nx + i + a], w = wide[a + 1] * tall[b + 1];
+        if (value === value) { sum += w * value; weight += w; }
+      }
+    }
+    return weight > 0.25 ? sum / weight : straight;
   };
 }
 

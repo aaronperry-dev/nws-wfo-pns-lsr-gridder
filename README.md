@@ -311,7 +311,7 @@ partial are drawn as diamonds.
 ## Shading Over the Water
 
 **Shade 10 miles offshore** (on by default) carries the shading from the coast out over water, up to
-10 miles, but only within 25 km (15 miles) of a report, so it appears where coastal or marine
+10 miles, but only within 25 km (15 miles) of a wind report, or 70 km of a report of an amount, so it appears where coastal or marine
 observations can say something. It changes only where shading is drawn: the analysis and terrain fit
 are the same, and water takes the terrain effect of sea level. It also applies to rain and snow maps,
 and not to MRMS-only or NSA maps. A few narrow bays stay unshaded where the state outline counts
@@ -320,7 +320,7 @@ place of a state.
 
 ## Terrain Adjustment and Fine Detail on Combined Maps
 
-- With several offices, **Terrain adjustment** fits each office's reports separately, as on that
+- For wind maps with several offices, **Terrain adjustment** fits each office's reports separately, as on that
   office's own map, and blends the effects where offices meet (weighted by how near each
   office's reports are, over about 30 km). A single slope across hundreds of kilometres mixed
   coasts with mountains and was usually not told apart from zero, so nothing was applied.
@@ -396,15 +396,97 @@ place of a state.
   **Snow ended** to leave out everything observed before that time instead.
 - **Method:** *Automatic* (default) uses natural neighbor for wind gust and wind speed and kriging
   for everything else. **Natural neighbor** passes through every report and blends only the reports
-  surrounding a place, so a 62 mph station among 40s keeps its own area of higher wind. It does not
-  extend shading more than 40 km from a report. **Ordinary kriging** has smoothing fitted to the
-  storm's reports; for gusts, where nearby stations can differ by 10 to 20 mph, it averaged most of
-  that away. On the BOX gusts of 7 December 2026 (118 locations), kriging's shading matched the
-  color of 28% of stations with Keep reported amounts off, natural neighbor's 94%. The price is a
-  larger Average miss at left-out stations, 7.1 against 6.1 mph. Two-pass Barnes (Local, Standard
-  or Broad) is also available. Kriging smooths away half of the fitted
-  report-to-report noise. Barnes is held within the range of the reports within 30 km (or the
-  nearest 4). With kriging, hovering also shows one standard deviation of the estimate.
+  surrounding a place. **Ordinary kriging** has smoothing fitted to the reports: it smooths away half of the fitted
+  report-to-report noise. Two-pass **Barnes** (Local, Standard or Broad) is also available. With kriging, hovering also shows
+  one standard deviation of the estimate.
+- **Snow, rain and snow depth from reports alone** are first spread smoothly over the whole map, with every report taken together, and
+  *Natural neighbor* and *Barnes* add what that leaves over near reports. Shading ends about 90 km from the reports along a
+  rounded line. Until 22 December 2026 it ended at a 40 km circle around each report, and amounts slid back to the reports' average
+  just outside the last one, which drew rings. Farther than about 40 km from a report the amount is an extrapolation. A
+  search of more than 5,000 points (an MRMS map) is gridded as before.
+- Average miss at each report from the others on the five storms above, before -> after, kriging: 0.50 -> 0.49, 1.08 -> 1.08, 1.85 -> 1.84,
+  2.06 -> 2.06 and 0.45 -> 0.35 in. Barnes got worse on 22 February (1.99 -> 2.07).
+- **Wind** is interpolated near reports only, as neighboring stations really do differ, and shading ends 40 km from a report. On the BOX gusts of
+  7 December 2026 (118 locations), kriging's shading matched the color of 28% of stations with Keep reported amounts off, natural
+  neighbor's 94%. The price is a larger Average miss at left-out stations, 7.1 against 6.1 mph. Barnes for wind is held within the
+  range of the reports within 30 km (or the nearest 4).
+- **Terrain adjustment** is on by default for snowfall when the NOHRSC background is off, and off by default for everything else.
+  - *Snowfall, rain and snow depth* use kriging with external drift: amounts change with elevation at a rate fitted, together with the kriging,
+    from the 120 nearest reports within 200 km of each place (at least 20, differing enough in elevation). An uncertain rate is cut down, and nothing
+    is extrapolated above the highest or below the lowest report nearby. The effect is averaged over about 2 km. It was only tested on snowfall.
+  - *Wind* is fitted in mph per 100 m together with a broad horizontal trend, separately for each office on the map. It is applied only
+    where that figure can be told apart from zero.
+- **Fine detail** halves the width of the grid's pixels. It adds no information, and on a wide
+  map the difference shows only when zoomed in.
+
+## Zooming and Panning
+
+- The map responds as soon as it appears: scroll or double-click to zoom in, and drag to move.
+  The **+** and **−** buttons and a pinch also zoom. **Reset Zoom** returns to the full map.
+  With the map focused, `+`, `-` and `0` zoom, and once zoomed the arrow keys move.
+- The page still scrolls over the map's title and legend, and when you scroll down over a map
+  that is already zoomed all the way out. A report dot is left out about a third of a second
+  after a click, so that a double-click can zoom without leaving it out.
+- On a touch screen, one finger scrolls the page until you zoom; two fingers move and zoom.
+- The title and legend stay put. Zooming never changes a value: the analysis always covers the
+  full map. More dots, values and towns appear as there is room for them.
+- **Save PNG** saves the view shown, in the same layout and size.
+- A new search, or changing **View**, resets the zoom. The full map is as far out as it goes.
+- The map moves only as far as its outlines reach. It stays inside the starting frame when
+  shading would otherwise end in a straight edge there: with **Shade selected area only** off,
+  or when part of the area lies outside the frame (as can happen with **All reports**).
+- Close in, shading shows as its grid's square pixels, and coastlines and county lines look
+  angular, because they were simplified for viewing the full map.
+
+## Speed and the Archive's Limits
+
+- A search is usually three requests: one for all statements, one for all storm reports and one for
+  airport observations in all the states shown (about 0.5 MB for the Northeast over a day and a half).
+  Storm reports for more than 30 offices are asked for in parts, and any answer that comes back
+  full (9,999 statements or 10,000 storm reports) is asked for again in halves.
+- Requests to one service start at least a second apart, with no more than two in flight. A
+  refusal (429 or a server error) pauses that service before trying again. The archive's only
+  published per-address limit, one request a second, is for a different product (DSM).
+- Answers are remembered while the page is open (one minute for recent storms), so repeating a
+  search, or switching display options, asks the archive for nothing.
+- MRMS files come straight from NOAA's public bucket, with at most three downloads at once. A file
+  holds the precipitation of the 1, 3, 6, 12, 24, 48 or 72 hours ending at its time, and the 24-hour
+  file is exactly the sum of the 24 hourly files (checked cell by cell, for one day), so a storm is a
+  handful of files: a day is one (about 6 MB), a week is three (about 25 MB), and the longest search,
+  14 days, is five (about 45 MB). The page reads each
+  file a line at a time, stops after the last line it needs, and keeps only the averaged blocks,
+  so even a national search needs little memory. A file that is missing is replaced by shorter ones
+  for the same hours; an hour with no file at all is reported and the total is then low.
+  Repeating a search downloads nothing.
+
+## Analysis Options
+
+- **Keep reported amounts** (on by default). Smoothing alone flattens peaks and low spots, so
+  each map pixel holding a report is set to the amount reported there, and the correction fades
+  out within about 4 km (farther on maps wider than about 1,150 km). Pixels are about 0.8 km,
+  growing on maps wider than about 575 km. Where several reports share a pixel it shows their
+  middle value (for wind, the highest), and hovering lists them. Set-aside and left-out reports are not restored. A
+  wrong report is kept just as faithfully, so click its dot to leave it out.
+- **Screen out partial reports** (on by default). For snowfall, a location is set aside when at
+  least 3 locations within 30 km, observed 3 or more hours later, have a median at least 2 in
+  higher and it is under 75% of that median. It stays on the map as a diamond. Fill in
+  **Snow ended** to leave out everything observed before that time instead.
+- **Method:** *Automatic* (default) uses natural neighbor for wind gust and wind speed and kriging
+  for everything else. **Natural neighbor** passes through every report and blends only the reports
+  surrounding a place. **Ordinary kriging** has smoothing fitted to the reports: it smooths away half of the fitted
+  report-to-report noise. Two-pass **Barnes** (Local, Standard or Broad) is also available. With kriging, hovering also shows
+  one standard deviation of the estimate.
+- **Snow, rain and snow depth from reports alone** are first spread smoothly over the whole map, with every report taken together, and
+  *Natural neighbor* and *Barnes* add what that leaves over near reports. Shading ends about 90 km from the reports along a
+  rounded line. Until 22 December 2026 it ended at a 40 km circle around each report, and amounts slid back to the reports' average
+  just outside the last one, which drew rings. Farther than about 40 km from a report the amount is an extrapolation. A
+  search of more than 5,000 points (an MRMS map) is gridded as before.
+- Average miss at each report from the others on the five storms above, before -> after, kriging: 0.50 -> 0.49, 1.08 -> 1.08, 1.85 -> 1.84,
+  2.06 -> 2.06 and 0.45 -> 0.35 in. Barnes got worse on 22 February (1.99 -> 2.07).
+- **Wind** is interpolated near reports only, as neighboring stations really do differ, and shading ends 40 km from a report. On the BOX gusts of
+  7 December 2026 (118 locations), kriging's shading matched the color of 28% of stations with Keep reported amounts off, natural
+  neighbor's 94%. The price is a larger Average miss at left-out stations, 7.1 against 6.1 mph. Barnes for wind is held within the
+  range of the reports within 30 km (or the nearest 4).
 - **Terrain adjustment** (off by default) fits inches (mph for wind) per 100 m of elevation, together with a
   broad horizontal trend, separately for each office on the map. It is applied only where that
   figure can be told apart from zero, and never extrapolates above the highest report.
@@ -424,6 +506,24 @@ Tested on spotter reports from 11 snowstorms (GYX, BOX, ALY and BTV, February 20
 |---|---|---|
 | Barnes on all reports | 1.82 in | 2.02 in |
 | Kriging on screened reports | 1.51 in | 1.64 in |
+
+**Kinds of kriging** (December 2026, no background). 19 storms from January 2023 to December 2026 over GYX, ALY, BOX, BTV and CAR; the 15 below
+(about 12,800 reports) were not used to choose any setting. Change in average miss from ordinary kriging:
+
+| Kind | All Other Reports | None Within 40 km | Past the Edge of the Reports |
+|---|---|---|---|
+| Ordinary (1.09, 1.56, 2.01 in) | 0 | 0 | 0 |
+| External drift: elevation | +0.2% | -3.1% | -3.4% |
+| Universal, linear in x and y | -0.1% | +0.2% | +3.4% |
+| Universal, quadratic | +1.0% | +11.9% | +7.1% |
+| Square root of amounts | -0.4% | -0.9% | -1.8% |
+| Reports weighted by source | -0.2% | -0.1% | +0.2% |
+| Stretched along the storm | +0.3% | +2.1% | +1.6% |
+
+As built into the page (with uncertain rates cut down), elevation drift scored -0.4%, -2.0% and -2.9%. The square root was left out as it lowers the
+heaviest totals. Every kind misses those: with no report within 20 km, the top tenth of totals came out more than 2 in too low.
+
+The older tests below used earlier gridding.
 
 Interpolation settings were compared on 7 of the storms and checked on the other 4; the
 screening rule was chosen on all 11. Terrain adjustment did not improve either score. These are

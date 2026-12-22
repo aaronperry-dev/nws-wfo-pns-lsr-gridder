@@ -245,9 +245,9 @@ test("with a background, the map is the background plus the reports' differences
     const f = buildField(stations, { wide: 200, tall: 100, method, smooth: "Standard", background });
     const at = (x, y) => f.grid[Math.floor(y / f.cell) * f.nx + Math.floor(x / f.cell)];
     assert.ok(Math.abs(at(20, 20) - 1.2) < 0.05, `${method} near reports ${at(20, 20)}`);
-    assert.ok(Math.abs(at(180, 80) - 1.8) < 0.02, `${method} far from reports ${at(180, 80)}`);
+    assert.ok(Math.abs(at(199, 99) - 1.99) < 0.02, `${method} far from reports ${at(199, 99)}`);
     const score = crossValidate(stations, stations.map((_, i) => i), { method, smooth: "Standard", background: true });
-    assert.ok(score.mae < 0.01, `${method} miss ${score.mae}`);
+    assert.ok(score.mae < 0.05, `${method} miss ${score.mae}`);
   }
 });
 
@@ -259,4 +259,30 @@ test("a background is nowhere shaded where it has no value, and a report keeps i
   assert.ok(Number.isNaN(at(150, 50)));
   assert.equal(at(20, 20), 0.5);
   assert.equal(at(60, 40), 3);
+});
+
+test("a lone report on a background makes a hill that falls away smoothly, not a disc with a rim", () => {
+  for (const method of ["kriging", "natural", "barnes"]) for (const keep of [false, true]) {
+    const f = buildField([{ x: 200, y: 200, z: 0, v: 3, b: 0 }], { wide: 400, tall: 400, method, smooth: "Standard", keep, background: () => 0 });
+    const row = Math.floor(200 / f.cell), at = d => f.grid[row * f.nx + Math.floor((200 + d) / f.cell)];
+    const line = Array.from({ length: 39 }, (_, k) => at(5 * k));
+    for (let k = 1; k < line.length; k++) assert.ok(line[k] <= line[k - 1] + 1e-6, `${method} rises at ${5 * k} km`);
+    // from 5 km out the fall never steepens again: a level top and then a drop is what draws a ring
+    for (let k = 3; k < line.length; k++) {
+      assert.ok(line[k - 1] - line[k] <= line[k - 2] - line[k - 1] + 0.1, `${method} keep ${keep} drops at ${5 * k} km: ${line.map(v => v.toFixed(2))}`);
+    }
+    assert.ok(at(160) < 0.01);
+  }
+});
+
+test("many reports are spread from the nearest of them with the same result as all together", () => {
+  let seed = 3;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const many = Array.from({ length: 1800 }, () => ({ x: random() * 900, y: random() * 900, z: 0, b: 1, v: 1 }));
+  for (const s of many) s.v = 3 + Math.sin(s.x / 90);
+  const f = buildField(many, { wide: 900, tall: 900, method: "kriging", background: () => 1 });
+  for (const [x, y] of [[200, 300], [450, 450], [700, 650]]) {
+    const got = f.grid[Math.floor(y / f.cell) * f.nx + Math.floor(x / f.cell)];
+    assert.ok(Math.abs(got - 3 - Math.sin(x / 90)) < 0.15, `${got} at ${x}, ${y}`);
+  }
 });

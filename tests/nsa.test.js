@@ -125,7 +125,8 @@ test("a report takes the analysis's place, and far from reports the analysis sta
                                                                     background: () => 5, backgroundKey: "test" });
   const here = (x, y) => field.grid[Math.floor(y / field.cell) * field.nx + Math.floor(x / field.cell)];
   assert.ok(Math.abs(here(20, 50) - 8) < 0.05, `${here(20, 50)}`);
-  assert.equal(here(150, 50), 5);
+  assert.ok(here(150, 50) < 5.2);
+  assert.ok(Math.abs(here(175, 50) - 5) < 0.01);          // more than 150 km away
 });
 
 test("a young storm's background reaches back as far as its reports do, and an older one's is not cut", () => {
@@ -153,4 +154,31 @@ test("false heavy cells beside a gap are mended; real ones stay", () => {
   assert.equal(inches[nx + 3], 1.5);
   assert.ok(Math.abs(inches[nx + 5] - 2.4) < 1e-6 && inches[4 * nx + 4] === 9 && Number.isNaN(inches[2]));
   assert.ok(Math.abs(a[nx + 3] - 5.7) < 1e-6, "the original is left alone");
+});
+
+test("false edge cells are mended file by file, before their sum can hide them", async () => {
+  const nx = 6, ny = 5, small = { ...index, grid: { nx, ny } };
+  const file = (inland, odd) => {
+    const b = Buffer.alloc(2 * nx * ny);
+    for (let k = 0; k < nx * ny; k++) b.writeUInt16LE(k < nx ? N.NODATA : k === nx + 2 ? odd : inland, 2 * k);
+    return new Uint8Array(gzipSync(b));
+  };
+  // 3.9 in beside 1.4 in one file and right in the other: 5.2 beside 2.7 in all
+  const files = [{ hours: 6, end: at(2026, 12, 21, 12) }, { hours: 6, end: at(2026, 12, 21, 18) }];
+  const get = async name => (name.includes("2112") ? file(14, 39) : file(13, 13));
+  const plain = await N.sumOf(small, files, get), mended = await N.sumOf(small, files, get, { mend: true });
+  assert.ok(Math.abs(plain[nx + 2] - 5.2) < 1e-5);
+  assert.ok(Math.abs(mended[nx + 2] - 2.7) < 1e-5);
+  assert.ok(Number.isNaN(mended[0]));
+});
+
+test("the smooth sampler keeps level ground level and leaves gaps where they were", () => {
+  const grid = { nx: 10, ny: 10, lon0: 0, lat0: 10, d: 1 }, a = new Float32Array(100).fill(2);
+  for (let i = 0; i < 10; i++) a[i] = NaN;
+  const plain = N.sampler(grid, a), smooth = N.smoothSampler(grid, a);
+  for (let lat = 0.3; lat < 10; lat += 0.7) for (let lon = 0.3; lon < 10; lon += 0.7) {
+    const p = plain(lat, lon), s = smooth(lat, lon);
+    assert.equal(Number.isNaN(p), Number.isNaN(s));
+    if (p === p) assert.ok(Math.abs(s - 2) < 1e-6);
+  }
 });

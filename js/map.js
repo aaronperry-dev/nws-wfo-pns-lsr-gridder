@@ -112,7 +112,7 @@ export function mapBox(office, points, extent) {
   return [Math.min(w, ...lons), Math.min(s, ...lats), Math.max(e, ...lons), Math.max(n, ...lats)];
 }
 
-let relief = null;            // {key, mean} for the last map that fitted ridge tops
+let around = null;            // {key, mean} for the last map that needed the country around each place
 
 /** The mean elevation around any place on the map or at a report, in the map's kilometres. */
 function reliefOf(f, points, terrain) {
@@ -120,27 +120,30 @@ function reliefOf(f, points, terrain) {
   const box = [Math.min(0, ...at.map(a => a[0])), Math.min(0, ...at.map(a => a[1])),
                Math.max(f.wide, ...at.map(a => a[0])), Math.max(f.tall, ...at.map(a => a[1]))];
   const key = `${terrain.key} ${f.box} ${box.map(v => v.toFixed(1))}`;
-  if (relief?.key !== key) {
+  if (around?.key !== key) {
     const step = Math.max(1, Math.max(box[2] - box[0], box[3] - box[1]) / 1000);
     const height = (x, y) => { const [lon, lat] = f.lonlat(x, y); return terrain.at(lat, lon); };
-    relief = { key, mean: surroundings(height, box, step) };
+    around = { key, mean: surroundings(height, box, step) };
   }
-  return relief.mean;
+  return around.mean;
 }
 
 /**
  * Kilometre positions, values and elevations of the points that go into the analysis, and with
- * `ridges` how far each stands above the country around it.
+ * `ridges` or a background how far each stands above the country around it.
  */
 export function stationsFor(office, points, extent, used, terrain, background, ridges) {
   const f = frame(office, points, extent, longitude(office));
-  const mean = ridges && terrain ? reliefOf(f, points, terrain) : null;
+  const mean = (ridges || background) && terrain ? reliefOf(f, points, terrain) : null;
   const stations = used.map(p => {
     const [x, y] = f.km(p.lon, p.lat);
     const station = { x, y, v: p.value, z: terrain ? terrain.at(p.lat, p.lon) : 0, g: p.office };
     if (p.summit) station.top = p.summit;
-    if (mean) station.r = Math.max(0, station.z - mean(x, y));
-    if (background) station.b = background.at(p.lat, p.lon);
+    if (mean && ridges) station.r = Math.max(0, station.z - mean(x, y));
+    if (background) {
+      station.b = background.at(p.lat, p.lon);
+      if (mean) station.d = station.z - mean(x, y);
+    }
     return station;
   });
   // a report the background does not reach has nothing to be compared with
@@ -451,8 +454,9 @@ export function drawMap(canvas, options) {
     const [lon, lat] = f.lonlat(x, y);
     return options.terrain.at(lat, lon);
   });
-  const mean = options.ridges && options.terrain ? reliefOf(f, points, options.terrain) : null;
-  const ridge = mean && ((x, y, z) => Math.max(0, z - mean(x, y)));
+  const mean = (options.ridges || options.background) && options.terrain ? reliefOf(f, points, options.terrain) : null;
+  const relief = mean && options.background ? (x, y, z) => z - mean(x, y) : null;
+  const ridge = mean && options.ridges && ((x, y, z) => Math.max(0, z - mean(x, y)));
   let alone = null;
   if (options.surface) {
     const key = `${options.surface.key} ${f.box}`;
@@ -461,7 +465,7 @@ export function drawMap(canvas, options) {
   }
   const field = alone ?? (stations.length ? buildField(stations, {
     wide: f.wide, tall: f.tall, method: options.method, smooth: options.smooth,
-    terrain: Boolean(options.terrain), fine: options.fine, keep: options.keep, elevation, peaks: options.peaks, ridge: ridge || null,
+    terrain: Boolean(options.terrain), fine: options.fine, keep: options.keep, elevation, peaks: options.peaks, ridge: ridge || null, relief,
     ground: options.terrain ? `${options.terrain.key} ${f.box}` : "",
     background: background || null,
     backgroundKey: options.background ? `${options.background.key} ${f.box}` : "",

@@ -648,7 +648,8 @@ function limiter(stations, values) {
  *           background(x, y) -> a first estimate in the reports' unit, backgroundKey}.
  * With a background (each station carries its value there as `b`), the reports' differences from
  * it are interpolated and added back, fading to nothing away from reports, so the background
- * alone fills the gaps. Terrain adjustment does not apply then.
+ * alone fills the gaps. Terrain adjustment then needs relief(x, y, z), how far a place stands above the
+ * country around it, and that of each station as `d`: see RELIEF.
  * Returns {grid, sd, nx, ny, cell, trend, offices, applied, kept}. The terrain effect is applied
  * only where it can be told apart from zero: `trend` is the fit for a single office's reports
  * and `offices` the fits when there are several. With `keep`, pixels with reports show the amounts
@@ -662,8 +663,8 @@ export function buildField(stations, options) {
   // `ground` names the elevation data in use; without a name an elevation field is not kept
   if ((terrain && elevation && !ground) || (options.background && !backgroundKey)) return computeField(stations, options);
   const key = JSON.stringify([Boolean(peaks), wide, tall, method, method === "barnes" ? smooth : "", Boolean(terrain && elevation),
-                              fine, Boolean(keep), ground, backgroundKey, Boolean(options.ridge),
-                              stations.map(s => [s.x, s.y, s.v, s.z, s.g, s.b, s.top, s.r])]);
+                              fine, Boolean(keep), ground, backgroundKey, Boolean(options.ridge), Boolean(options.relief),
+                              stations.map(s => [s.x, s.y, s.v, s.z, s.g, s.b, s.top, s.r, s.d])]);
   const found = fields.get(key);
   fields.delete(key);
   const field = found || computeField(stations, options);
@@ -715,24 +716,33 @@ function computeField(all, options) {
   const { wide, tall, method, smooth, elevation } = options;
   // mountaintops stay out of the interpolation and the terrain fit, unless there is nothing else
   const low = options.background ? all : all.filter(s => !s.top);
-  const stations = low.length ? low : all, summits = low.length && !options.background ? all.filter(s => s.top) : [];
+  let stations = low.length ? low : all;
+  const summits = low.length && !options.background ? all.filter(s => s.top) : [];
   const heights = options.terrain && elevation ? elevation : null;
   const shape = size => ({ cell: size, nx: Math.ceil(wide / size), ny: Math.ceil(tall / size) });
   const base = shape(Math.max(1.5, wide / 360));
   const background = options.background ?? null;
   const ridge = options.ridge ?? null;
   const amounts = !background && !options.peaks && stations.length <= ALONE_MOST;
-  const drift = amounts && heights ? fitDrift(stations) : null;
+  const onto = background && heights && options.relief && !options.peaks ? fitDrift(stations) : null;
+  const drift = amounts && heights ? fitDrift(stations) : onto;
   const terrain = !background && !amounts && heights ? fitTerrain(stations, Boolean(ridge)) : null;
-  const lift = drift?.lift ?? terrain?.lift ?? null;
+  const lift = background ? null : drift?.lift ?? terrain?.lift ?? null;
+  let raised = null;
+  if (onto) {
+    // sharpen the background with local relief, then correct that by the reports
+    const range = reliefRange(stations);
+    raised = (x, y, z) => reliefEffect(onto.slope(x, y), options.relief(x, y, z), range);
+    stations = stations.map(s => ({ ...s, b: s.b + within(reliefEffect(onto.slope(s.x, s.y), s.d, range), s.b) }));
+  }
+  const fits = { trend: terrain?.trend ?? null, offices: terrain?.offices ?? null, applied: Boolean(lift || raised),
+                 drift: drift && { low: drift.low, high: drift.high, share: drift.share } };
   // with a background, the methods below only add what is left of the differences once spread
   const correct = background ? spreadOf(stations, stations.map(s => s.v - s.b), base.cell) : null;
   const left = background && method !== "kriging" ? new Map(stations.map(s => [s, s.v - s.b - correct(s.x, s.y)])) : null;
-  if (background && !left) return onBackground(stations, correct, null, base, options, { trend: null, offices: null, applied: false });
+  if (background && !left) return onBackground(stations, correct, null, base, options, fits, raised);
   const flat = lift ? s => s.v - lift(s.x, s.y, s.z, s.r) : s => s.v;
   const value = left ? s => left.get(s) : flat;
-  const fits = { trend: terrain?.trend ?? null, offices: terrain?.offices ?? null, applied: Boolean(lift),
-                 drift: drift && { low: drift.low, high: drift.high, share: drift.share } };
   // the terrain fit above sees every report; only what is gridded keeps one per cell
   const gridded = options.peaks && !background ? highestPerCell(stations, base.cell).map(i => stations[i]) : stations;
 
@@ -763,7 +773,7 @@ function computeField(all, options) {
     grid = detailGrid(gridded, value, base, method, smooth, lift ? -Infinity : 0);
   }
   const keep = Boolean(options.keep) && stations.length > 0;
-  if (background) return onBackground(stations, correct, grid, base, options, fits);
+  if (background) return onBackground(stations, correct, grid, base, options, fits, raised);
   if (!lift && !keep && !options.fine && !(summits.length && heights)) {
     for (let j = 0, k = 0; j < base.ny; j++) {
       for (let i = 0; i < base.nx; i++, k++) {
@@ -957,7 +967,7 @@ function driftAt(list, how) {
 const driftEffect = (f, z) => (f.slope * (Math.max(f.low, Math.min(f.top, z)) - f.z)) / 100;
 
 /**
- * The elevation effect for amounts: {lift(x, y, z), low, high (slopes, per 100 m), share (of the map's fits clearly
+ * The elevation effect for amounts: {lift(x, y, z), slope(x, y), low, high (slopes, per 100 m), share (of the map's fits clearly
  * not zero)}, or null when elevations differ too little or reports are too few.
  */
 export function fitDrift(stations) {
@@ -985,10 +995,28 @@ export function fitDrift(stations) {
       if (mean !== mean) return 0;
       return driftEffect({ slope: between(slope, nx, ny, u, v), z: mean, top: between(top, nx, ny, u, v), low: between(low, nx, ny, u, v) }, height);
     },
+    slope: (x, y) => between(slope, nx, ny, Math.max(0, Math.min(nx - 1, (x - x0) / step)), Math.max(0, Math.min(ny - 1, (y - y0) / step))),
     low: Math.min(...slopes), high: Math.max(...slopes),
     share: fits.filter(f => f.clear).length / fits.length,
   };
 }
+
+// Terrain on a snowfall background. The analysis already has the broad effect of terrain, from 4 km cells and a
+// model, so only local relief is added: how far a place stands above or below the country within
+// RIDGE.km of it, at `part` of the rate the reports' amounts change with elevation, and never more than
+// `most` of the background's own amount, so that no snow appears where the background has none.
+const RELIEF = { part: 0.75, most: 0.5 };
+
+/** The range of local relief to go by: the middle 96% of the reports', so none is taken further than they show. */
+function reliefRange(stations) {
+  const d = stations.map(s => s.d ?? 0).sort((a, b) => a - b), at = q => d[Math.min(d.length - 1, Math.floor(q * d.length))];
+  return [at(0.02), at(0.98)];
+}
+
+/** Inches from local relief `d` (metres) where amounts change by `slope` per 100 m, before the limit. */
+const reliefEffect = (slope, d, [low, high]) => (RELIEF.part * slope * Math.max(low, Math.min(high, d))) / 100;
+/** The limit: no more than a share of the background there. */
+const within = (effect, first) => Math.max(-RELIEF.most * first, Math.min(RELIEF.most * first, effect));
 
 /** How much of a method's own detail applies this far (km) from the nearest report: level at both ends. */
 const ease = d => {
@@ -1015,16 +1043,18 @@ function eased(stations, detail, { nx, ny, cell }) {
 }
 
 /** The background everywhere it exists, plus the reports' correction of it. `detail` may be null. */
-function onBackground(stations, correct, detail, base, { wide, tall, fine, keep, background }, fits) {
+function onBackground(stations, correct, detail, base, { wide, tall, fine, keep, background, elevation }, fits, raised = null) {
   const change = everyOther(correct, base);
   const own = detail && eased(stations, detail, base);
   const size = Math.max(fine ? 0.4 : 0.8, wide / (fine ? 1440 : 720));
   const out = { cell: size, nx: Math.ceil(wide / size), ny: Math.ceil(tall / size) };
   const field = new Float32Array(out.nx * out.ny).fill(NaN), ratio = out.cell / base.cell;
+  const uphill = raised && smoothLift(raised, elevation, out);
   for (let j = 0; j < out.ny; j++) {
     for (let i = 0; i < out.nx; i++) {
-      const first = background((i + 0.5) * out.cell, (j + 0.5) * out.cell);
+      let first = background((i + 0.5) * out.cell, (j + 0.5) * out.cell);
       if (Number.isNaN(first)) continue;
+      if (uphill) first += within(uphill[j * out.nx + i], first);
       const u = (i + 0.5) * ratio - 0.5, v = (j + 0.5) * ratio - 0.5;
       field[j * out.nx + i] = Math.max(0, first + change(u, v)
                                           + (own ? between(own, base.nx, base.ny, u, v) : 0));
@@ -1078,15 +1108,16 @@ function barnesWithout(stations, targets, values, length, reach) {
  * Each target's value as the map would have it without that report: spread from the reports nearest to
  * it, then the method's own detail from what those have left over.
  */
-function spreadWithout(stations, targets, values, how, { method, smooth, drift = false }) {
+function spreadWithout(stations, targets, values, how, { method, smooth, drift = false, onto = null }) {
   const find = neighbourFinder(stations);
   return targets.map(t => {
     const { x, y } = stations[t], near = find(x, y, SPREAD_NEAR, t);
     const list = near.map(([, i]) => stations[i]), mine = near.map(([, i]) => values[i]);
     // the elevation effect is refitted without the target
-    const around = drift ? find(x, y, DRIFT.window, t).filter(([d]) => d <= DRIFT.reach) : [];
-    const fit = driftAt(around.map(([, i]) => stations[i]), how), ground = fit ? driftEffect(fit, stations[t].z) : 0;
-    if (fit) list.forEach((s, i) => { mine[i] -= driftEffect(fit, s.z); });
+    const around = drift || onto ? find(x, y, DRIFT.window, t).filter(([d]) => d <= DRIFT.reach) : [];
+    const fit = driftAt(around.map(([, i]) => stations[i]), onto?.how ?? how);
+    const effect = s => (onto ? within(reliefEffect(fit.slope, s.d, onto.range), s.b) : driftEffect(fit, s.z)), ground = fit ? effect(stations[t]) : 0;
+    if (fit) list.forEach((s, i) => { mine[i] -= effect(s); });
     const correct = spreadOf(list, mine, 1e-3, how), estimate = correct(x, y) + ground;
     if (method === "kriging") return estimate;
     const all = [stations[t], ...list], left = [0, ...list.map((s, i) => mine[i] - correct(s.x, s.y))];
@@ -1109,7 +1140,9 @@ export function crossValidate(all, wanted, { method, smooth, terrain, background
                                               ridges = false }) {
   if (all.length < 10 || !wanted.length) return null;
   if (background) {
-    const found = spreadWithout(all, wanted, all.map(s => s.v - s.b), SPREAD, { method, smooth });
+    const onto = terrain && !peaks && all.every(s => s.d !== undefined)
+      ? { how: aloneFor(all, all.map(s => s.v)), range: reliefRange(all) } : null;
+    const found = spreadWithout(all, wanted, all.map(s => s.v - s.b), SPREAD, { method, smooth, onto });
     const miss = wanted.reduce((sum, t, i) => sum + Math.abs(Math.max(0, all[t].b + found[i]) - all[t].v), 0);
     return { mae: miss / wanted.length, n: wanted.length };
   }

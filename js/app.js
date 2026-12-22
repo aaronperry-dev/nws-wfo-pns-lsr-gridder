@@ -911,13 +911,16 @@ function backgroundFor() {
   return null;
 }
 
+/** Terrain can sharpen NOHRSC's snowfall once there are reports to fit it from. MRMS already has the detail. */
+const terrainOnBackground = () => element === "snow" && used().length > 0;
+
 function renderBackground(background) {
   const kind = under(), on = backgroundOn(), snow = kind === UNDER.snow;
   $("bgbox").hidden = kind !== UNDER.precip;
   $("snowbox").hidden = !snow;
   $("bghours").disabled = $("bgend").disabled = $("snowhours").disabled = $("snowend").disabled = !on;
   $("snowbg").disabled = Boolean(data.snowAlone);
-  $("terrain").disabled = on;
+  $("terrain").disabled = on && !terrainOnBackground();
   const line = $("bgnote");
   line.hidden = !on;
   line.className = "hint";
@@ -1224,7 +1227,7 @@ function renderMap() {
   const { ramp } = ELEMENTS[element];
   const background = backgroundFor();
   renderBackground(background);
-  const ground = backgroundOn() ? null : terrainFor();
+  const ground = $("terrain").disabled ? null : terrainFor();
   const method = methodUsed();
   $("ridgesrow").hidden = element !== "gust";
   $("ridges").disabled = !$("terrain").checked || $("terrain").disabled;
@@ -1280,6 +1283,11 @@ function renderTrend(ground, ridges) {
   if (view?.drift) {
     const { low, high, share } = view.drift, signed = v => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}`;
     const range = high - low < 0.005 ? signed(high) : `${signed(low)} to ${signed(high)}`;
+    if (backgroundOn()) {
+      line.textContent = `Elevation: ${range} ${unitOf()} per 100 m in the reports. NOHRSC already has the broad effect, so three quarters of that rate is added for hills and valleys`
+        + ` against the country within 8 km, up to half of NOHRSC's amount. Grid spacing ${view.cell.toFixed(1)} km.`;
+      return;
+    }
     line.textContent = `Elevation: ${range} ${unitOf()} per 100 m, fitted from the reports around each place`
       + (share > 0 ? ` and clearly not zero over ${Math.max(1, Math.round(100 * share))}% of the map.` : ". Nowhere clearly different from zero, so it is cut down.")
       + ` Nothing is extrapolated above the highest report nearby. Grid spacing ${view.cell.toFixed(1)} km.`;

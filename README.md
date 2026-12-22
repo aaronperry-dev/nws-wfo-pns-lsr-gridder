@@ -132,8 +132,8 @@ Reports menu (`source=mrms`) asks for it directly.
 ## MRMS Rainfall Background
 
 On a **Precipitation** map made from reports, tick **MRMS rainfall background** under Analysis. The
-reports' differences from MRMS are interpolated and added back to it. The correction fades out
-between 25 and 40 km from the nearest report, so farther out the map shows MRMS alone.
+reports' differences from MRMS are spread and added back to it, as described under *How reports
+correct a background* below. Far from reports the map shows MRMS alone.
 
 - **The period matters.** A report does not say reliably how long its total covers (some tables
   labelled "24 hour" hold running two-day totals). *Automatic* ends the total at the hour by which
@@ -169,8 +169,28 @@ which may flatter MRMS a little. Scores are at places that have observers.
 On a **Snowfall** map, tick **NOHRSC snowfall background** under Analysis. NOHRSC's National Snowfall
 Analysis (version 2) then fills the map, and PNS and LSR reports take its place where there are any: with **Keep
 reported amounts** on, the shading at a report is the report's own amount. Around it, the report's
-difference from NOHRSC is spread and fades out between 25 and 40 km from the nearest report, so that one report
-does not leave a single odd cell.
+difference from NOHRSC is spread and dies away gradually.
+
+### How Reports Correct a Background
+
+The background is a first guess and the reports correct it (statistical interpolation, a form of kriging that
+returns to the background, not to the reports' average, away from reports). Two reports' differences are taken to be alike by
+e^(-distance / 15 km), plus half as much again that falls smoothly to nothing at 150 km. A lone report makes a hill
+that falls away from the report itself, and neighbors in a thinly observed area join into one smooth area.
+
+Before 22 December 2026 the correction was held level to 25 km from the nearest report and cut to nothing at 40 km. Where reports
+were sparse and NOHRSC had missed the snow (2.7 in reported and 0.5 in analyzed in northwest Maine, 21 December), that drew a
+disc with a rim around each report.
+
+- **Method** still matters: *Kriging* is the spread correction alone. *Natural neighbor* and *Barnes* then interpolate
+  what the correction leaves over at the reports, easing out by 40 km from the nearest.
+- **The cost:** where the background has no snow, a light amount can reach about 100 km beyond the last reports.
+- Average miss at each report from the others, before -> after, kriging: 21 December 0.46 -> 0.46 in, 16 December 0.95 -> 0.94,
+  25 January 1.98 -> 1.99, 22 February 1.93 -> 1.96, 5 December 0.60 -> 0.57. The settings were chosen on these same storms.
+- With every report within 40 km withheld, 21 December improved from 0.65 to 0.58 in, and 22 February, where NOHRSC alone was
+  already good, went from 2.12 to 2.21.
+
+### Period and Files
 
 - **The period** starts at the storm's start date (local midnight) and ends when three quarters of the
   reports had been taken, both to the nearest 6 hour mark NOHRSC uses (00, 06, 12 and 18 UTC). The line
@@ -181,8 +201,8 @@ does not leave a single odd cell.
   back, and the page says so. It never shortens the period.
 - **Border cells.** NOHRSC's file can have several times too much snow in single cells along the Canadian border
   (5.7 in beside 1.5 in on the St. Lawrence, 21 December 2026). A cell beside a gap in the analysis that is
-  more than twice the middle value of the cells just inside, plus an inch, takes that value. This is
-  done for the background only. **NOHRSC snowfall (NSA) only** maps stay as published.
+  more than 1.75 times the middle value of the cells just inside, plus a quarter inch, takes that value. Each file is
+  checked before they are added up, as a sum can hide a bad cell. This is done for the background only. **NOHRSC snowfall (NSA) only** maps stay as published.
 - **Which files.** The fewest published files that fit are added, such as 6 h + 24 h for 30 hours. NOHRSC's 24
   and 48 hour files are not the sum of its 6 hour ones: for the 24 hours to 00 UTC on 17 December 2026
   they differed by 0.8 in on average in the Northeast.

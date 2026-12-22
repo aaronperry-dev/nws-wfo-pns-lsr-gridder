@@ -286,13 +286,14 @@ export function layoutDots(spots, spacing, blocked = () => false, peaks = false)
 const TOP_GUSTS = 40;
 // 10 miles out from the shore, and only within `near` km of a report; `border` km of water beside
 // foreign land is left, as its coarser outline does not quite meet the US one
-const OFFSHORE = { km: 16.09, near: 25, border: 3 };
+// Amounts reach along the coast from farther off, so that the water's edge of the shading follows the coast.
+const OFFSHORE = { km: 16.09, near: 25, amounts: 70, border: 3 };
 
 /**
  * A mask the size of the canvas covering `rings` (the shaded land) and the water within 10 miles
  * of it where coastal or marine reports are near enough to say something about it.
  */
-function offshoreMask(canvas, ratio, g, base, rings, reports) {
+function offshoreMask(canvas, ratio, g, base, rings, reports, near) {
   const mask = canvas.ownerDocument.createElement("canvas");
   mask.width = canvas.width;
   mask.height = canvas.height;
@@ -313,8 +314,8 @@ function offshoreMask(canvas, ratio, g, base, rings, reports) {
   ctx.beginPath();
   for (const p of reports) {
     const [x, y] = g.px(p.lon, p.lat);
-    ctx.moveTo(x + OFFSHORE.near * g.scale, y);
-    ctx.arc(x, y, OFFSHORE.near * g.scale, 0, 7);
+    ctx.moveTo(x + near * g.scale, y);
+    ctx.arc(x, y, near * g.scale, 0, 7);
   }
   ctx.fill();
   ctx.globalCompositeOperation = "source-over";
@@ -465,7 +466,7 @@ export function drawMap(canvas, options) {
     background: background || null,
     backgroundKey: options.background ? `${options.background.key} ${f.box}` : "",
   }) : null);
-  const { grid = null, sd = null, nx = 0, ny = 0, cell = 1, trend = null, offices = null, applied = false, kept = 0 } = field || {};
+  const { grid = null, sd = null, nx = 0, ny = 0, cell = 1, trend = null, offices = null, drift = null, applied = false, kept = 0 } = field || {};
   const shaded = Boolean(grid && options.shading);
   // which reports fall in each pixel, for pointing at the map
   const cells = new Map();
@@ -488,7 +489,7 @@ export function drawMap(canvas, options) {
                    nx * cell * g.scale, ny * cell * g.scale);
     };
     if (options.offshore && !alone) {
-      const mask = offshoreMask(canvas, ratio, g, base, land, used), pen = mask.getContext("2d");
+      const mask = offshoreMask(canvas, ratio, g, base, land, used, options.peaks ? OFFSHORE.near : OFFSHORE.amounts), pen = mask.getContext("2d");
       pen.globalCompositeOperation = "source-in";            // the shading, only where the mask is
       paint(pen);
       ctx.save();
@@ -676,7 +677,7 @@ export function drawMap(canvas, options) {
   ctx.fillText(options.sourceLine, W - 12, top + 46);
   ctx.textAlign = "left";
 
-  return { f, window: window_, ratio, dots, grid, sd, nx, ny, cell, cells, kept, trend, offices, applied,
+  return { f, window: window_, ratio, dots, grid, sd, nx, ny, cell, cells, kept, trend, offices, drift, applied,
            total, width: W, head: HEAD, ramp, townNames: extra };
 }
 

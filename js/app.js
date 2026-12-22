@@ -42,6 +42,8 @@ const excluded = new Map();      // element -> keys clicked off the map
 const sort = { column: "value", direction: -1 };
 let terrain = null;              // {key, at} for the box last loaded
 let terrainLoading = null;
+const terrainChoice = new Map(); // element -> whether the user wants terrain adjustment; snowfall starts with it
+let terrainShown = null;         // the search and element the box was last set for
 let scoring = 0;                 // timer for the accuracy line
 let showAll = false;             // the whole table, however long
 let valuesHidden = false;        // true when the page, not the user, switched values off
@@ -1076,8 +1078,17 @@ function renderTiming() {
   line.hidden = false;
 }
 
+/** Terrain adjustment is on for snowfall and off for the rest until the user says otherwise. */
+function setTerrain() {
+  const shown = `${element}`;
+  if (terrainShown?.data === data && terrainShown.element === shown) return;
+  terrainShown = { data, element: shown };
+  $("terrain").checked = terrainChoice.get(shown) ?? element === "snow";
+}
+
 function render() {
   if (!data) return;
+  if (!data.nsa) setTerrain();
   $("results").classList.toggle("nsa", Boolean(data.nsa));
   if (data.nsa) return renderNsa();
   // thousands of analysis blocks drawn as dots would only hide the shading they make
@@ -1266,6 +1277,14 @@ function renderTrend(ground, ridges) {
   line.className = "hint";
   if (line.hidden) return;
   if (!ground) { line.textContent = "Loading elevation data…"; return; }
+  if (view?.drift) {
+    const { low, high, share } = view.drift, signed = v => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}`;
+    const range = high - low < 0.005 ? signed(high) : `${signed(low)} to ${signed(high)}`;
+    line.textContent = `Elevation: ${range} ${unitOf()} per 100 m, fitted from the reports around each place`
+      + (share > 0 ? ` and clearly not zero over ${Math.max(1, Math.round(100 * share))}% of the map.` : ". Nowhere clearly different from zero, so it is cut down.")
+      + ` Nothing is extrapolated above the highest report nearby. Grid spacing ${view.cell.toFixed(1)} km.`;
+    return;
+  }
   if (view?.offices) {
     line.textContent = officeTrends(view.offices, view.cell, ridges);
     if (!view.applied) line.className = "warn";
@@ -1615,6 +1634,7 @@ async function start() {
   for (const id of ["extent", "smooth", "shading", "clip", "keep", "complete", "method", "terrain", "fine", "background", "bghours", "bgend", "snowbg", "snowhours", "snowend", "highest", "offshore", "ridges"]) {
     $(id).onchange = render;
   }
+  $("terrain").onchange = () => { terrainChoice.set(`${element}`, $("terrain").checked); render(); };
   $("extent").onchange = () => { zoom = null; render(); };      // a different full map
   $("dots").onchange = () => { dotsHidden = false; render(); };
   $("values").onchange = () => { valuesHidden = false; render(); };

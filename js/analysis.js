@@ -8,6 +8,12 @@ import { analyze, SMOOTH } from "./grid.js";
 // at `far` km; `noise` is the part of a difference that is the report's own. All are relative, so the
 // weights do not depend on the size of the storm. Chosen on five storms (see the README).
 const SPREAD = { near: 15, far: 150, share: 0.5, noise: 0.3 };
+// The same for snow, rain and snow depth reports with no background. Amounts themselves are alike much
+// farther apart than differences from a good analysis are, and return to the reports' average.
+const ALONE = { near: 60, far: 500, share: 3, average: true, noise: [0.02, 0.4] };   // the least and most noise
+const ALONE_MOST = 5000;               // more than this are an even grid of MRMS blocks, which has no gaps to join
+// Shading from reports alone ends about this far (km) from them, along a line rounded off over `round` km.
+const COVER = { km: 90, round: 30, step: 6 };
 const SPREAD_NEAR = 32;                // reports used at once when there are too many to take together
 const SPREAD_ALL = 1600;               // up to this many are taken together
 const DETAIL_START = 15, DETAIL_END = 40;  // km from a report over which a method's own detail eases out
@@ -378,13 +384,14 @@ function krigeWeights(stations, near, { nugget, noise, sill, range }) {
 }
 
 /** Kriged field on every other cell, filled in between. NaN away from all reports. */
-function krigeGrid(stations, value, model, { nx, ny, cell }) {
-  const step = 2, cols = Math.ceil(nx / step) + 1, lines = Math.ceil(ny / step) + 1;
+function krigeGrid(stations, value, model, { nx, ny, cell }, step = 2, everywhere = false) {
+  const cols = Math.ceil(nx / step) + 1, lines = Math.ceil(ny / step) + 1;
   const find = neighbourFinder(stations);
   const values = stations.map(value);
   // which cells are near enough to a report to shade, and which nodes those cells need
-  const covered = new Uint8Array(nx * ny), needed = new Uint8Array(cols * lines), r = Math.ceil(KRIGE_REACH / cell);
-  for (const s of stations) {
+  const covered = new Uint8Array(nx * ny), needed = new Uint8Array(cols * lines).fill(everywhere ? 1 : 0), r = Math.ceil(KRIGE_REACH / cell);
+  if (everywhere) covered.fill(1);
+  for (const s of everywhere ? [] : stations) {
     const ci = Math.floor(s.x / cell), cj = Math.floor(s.y / cell);
     for (let j = Math.max(0, cj - r); j <= Math.min(ny - 1, cj + r); j++) {
       for (let i = Math.max(0, ci - r); i <= Math.min(nx - 1, ci + r); i++) {
@@ -665,6 +672,45 @@ export function buildField(stations, options) {
   return field;
 }
 
+/** Natural neighbour or Barnes over the reports' values. NaN away from all reports. */
+function detailGrid(stations, value, base, method, smooth, min = -Infinity) {
+  if (method === "natural") return naturalGrid(stations, value, base);
+  const [length, radius] = SMOOTH[smooth], { nx, ny, cell } = base;
+  const grid = analyze(stations.map(s => ({ x: s.x, y: s.y, v: value(s) })), { ...base, x0: 0, y0: 0, length, radius, min });
+  const limit = limiter(stations, stations.map(value));
+  for (let j = 0, k = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++, k++) if (!Number.isNaN(grid[k])) grid[k] = limit((i + 0.5) * cell, (j + 0.5) * cell, grid[k]);
+  }
+  return grid;
+}
+
+/**
+ * The elevation effect on every pixel, averaged over the pixels within about 2 km: snow does not follow
+ * each knoll, and single points of the elevation data make ragged edges.
+ */
+function smoothLift(lift, elevation, { nx, ny, cell }) {
+  let field = new Float32Array(nx * ny);
+  for (let j = 0, k = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++, k++) {
+      const x = (i + 0.5) * cell, y = (j + 0.5) * cell;
+      field[k] = lift(x, y, elevation(x, y));
+    }
+  }
+  const reach = Math.round(1.2 / cell);
+  for (const [di, dj] of reach ? [[1, 0], [0, 1], [1, 0], [0, 1]] : []) {      // two running means each way
+    const next = new Float32Array(nx * ny);
+    for (let j = 0, k = 0; j < ny; j++) {
+      for (let i = 0; i < nx; i++, k++) {
+        let sum = 0;
+        for (let q = -reach; q <= reach; q++) sum += field[Math.max(0, Math.min(ny - 1, j + q * dj)) * nx + Math.max(0, Math.min(nx - 1, i + q * di))];
+        next[k] = sum / (2 * reach + 1);
+      }
+    }
+    field = next;
+  }
+  return field;
+}
+
 function computeField(all, options) {
   const { wide, tall, method, smooth, elevation } = options;
   // mountaintops stay out of the interpolation and the terrain fit, unless there is nothing else
@@ -675,38 +721,56 @@ function computeField(all, options) {
   const base = shape(Math.max(1.5, wide / 360));
   const background = options.background ?? null;
   const ridge = options.ridge ?? null;
-  const terrain = !background && options.terrain && elevation ? fitTerrain(stations, Boolean(ridge)) : null;
-  const lift = terrain?.lift ?? null;
+  const amounts = !background && !options.peaks && stations.length <= ALONE_MOST;
+  const drift = amounts && heights ? fitDrift(stations) : null;
+  const terrain = !background && !amounts && heights ? fitTerrain(stations, Boolean(ridge)) : null;
+  const lift = drift?.lift ?? terrain?.lift ?? null;
   // with a background, the methods below only add what is left of the differences once spread
   const correct = background ? spreadOf(stations, stations.map(s => s.v - s.b), base.cell) : null;
   const left = background && method !== "kriging" ? new Map(stations.map(s => [s, s.v - s.b - correct(s.x, s.y)])) : null;
   if (background && !left) return onBackground(stations, correct, null, base, options, { trend: null, offices: null, applied: false });
-  const value = left ? s => left.get(s) : lift ? s => s.v - lift(s.x, s.y, s.z, s.r) : s => s.v;
-  const fits = { trend: terrain?.trend ?? null, offices: terrain?.offices ?? null, applied: Boolean(lift) };
+  const flat = lift ? s => s.v - lift(s.x, s.y, s.z, s.r) : s => s.v;
+  const value = left ? s => left.get(s) : flat;
+  const fits = { trend: terrain?.trend ?? null, offices: terrain?.offices ?? null, applied: Boolean(lift),
+                 drift: drift && { low: drift.low, high: drift.high, share: drift.share } };
   // the terrain fit above sees every report; only what is gridded keeps one per cell
   const gridded = options.peaks && !background ? highestPerCell(stations, base.cell).map(i => stations[i]) : stations;
 
-  let grid, sd = null;
-  if (method === "natural") {
+  let grid, sd = null, cover = null;
+  if (amounts) {
+    // amounts: spread smoothly over the whole map, with the other methods adding what that leaves over
+    const values = stations.map(flat), spread = spreadOf(stations, values, base.cell, aloneFor(stations, values));
+    cover = coverOf(stations, wide, tall);
+    grid = new Float32Array(base.nx * base.ny);
+    const coarse = everyOther(spread, base);
+    for (let j = 0, k = 0; j < base.ny; j++) for (let i = 0; i < base.nx; i++, k++) grid[k] = coarse(i, j);
+    if (method === "kriging") ({ sd } = krigeGrid(stations, flat, krigingModel(stations, flat), base, 4, true));
+    else {
+      const rest = new Map(stations.map((s, i) => [s, values[i] - spread(s.x, s.y)]));
+      const own = eased(stations, detailGrid(stations, s => rest.get(s), base, method, smooth), base);
+      for (let k = 0; k < grid.length; k++) grid[k] += own[k];
+    }
+    // never above the highest report or below the lowest
+    const least = values.reduce((a, v) => Math.min(a, v), Infinity), most = values.reduce((a, v) => Math.max(a, v), -Infinity);
+    for (let k = 0; k < grid.length; k++) grid[k] = Math.max(least, Math.min(most, grid[k]));
+  } else if (background) {
+    grid = detailGrid(stations, value, base, method, smooth);
+  } else if (method === "natural") {
     grid = naturalGrid(gridded, value, base);
   } else if (method === "kriging") {
     ({ grid, sd } = krigeGrid(gridded, value, krigingModel(gridded, value), base));
   } else {
-    const [length, radius] = SMOOTH[smooth];
-    grid = analyze(gridded.map(s => ({ x: s.x, y: s.y, v: value(s) })),
-                   { ...base, x0: 0, y0: 0, length, radius, min: lift || background ? -Infinity : 0 });
-    const limit = limiter(gridded, gridded.map(value));
-    for (let j = 0; j < base.ny; j++) {
-      for (let i = 0; i < base.nx; i++) {
-        const k = j * base.nx + i;
-        if (!Number.isNaN(grid[k])) grid[k] = limit((i + 0.5) * base.cell, (j + 0.5) * base.cell, grid[k]);
-      }
-    }
+    grid = detailGrid(gridded, value, base, method, smooth, lift ? -Infinity : 0);
   }
   const keep = Boolean(options.keep) && stations.length > 0;
   if (background) return onBackground(stations, correct, grid, base, options, fits);
   if (!lift && !keep && !options.fine && !(summits.length && heights)) {
-    for (let i = 0; i < grid.length; i++) if (grid[i] < 0) grid[i] = 0;
+    for (let j = 0, k = 0; j < base.ny; j++) {
+      for (let i = 0; i < base.nx; i++, k++) {
+        if (grid[k] < 0) grid[k] = 0;
+        if (cover && !cover((i + 0.5) * base.cell, (j + 0.5) * base.cell)) grid[k] = NaN;
+      }
+    }
     return { grid, sd, ...base, ...fits, kept: 0 };
   }
 
@@ -714,15 +778,17 @@ function computeField(all, options) {
   // and otherwise a finer grid when keeping reports, so that fewer of them share a pixel
   const out = options.fine ? shape(Math.max(0.4, wide / 1440)) : keep ? shape(Math.max(0.8, wide / 720)) : base;
   const field = new Float32Array(out.nx * out.ny).fill(NaN), spread = sd && new Float32Array(out.nx * out.ny).fill(NaN);
-  const ratio = out.cell / base.cell;
+  const ratio = out.cell / base.cell, uphill = drift && smoothLift(lift, elevation, out);
   for (let j = 0; j < out.ny; j++) {
     for (let i = 0; i < out.nx; i++) {
       const u = (i + 0.5) * ratio - 0.5, v = (j + 0.5) * ratio - 0.5;
       const bi = Math.round(u), bj = Math.round(v);
       if (bi >= base.nx || bj >= base.ny || Number.isNaN(grid[bj * base.nx + bi])) continue;
       const x = (i + 0.5) * out.cell, y = (j + 0.5) * out.cell;
+      if (cover && !cover(x, y)) continue;
       let ground = 0;
-      if (lift) {
+      if (uphill) ground = uphill[j * out.nx + i];
+      else if (lift) {
         const z = elevation(x, y);
         ground = lift(x, y, z, ridge ? ridge(x, y, z) : 0);
       }
@@ -742,21 +808,21 @@ function computeField(all, options) {
 // It is never held level and then cut off, which draws a ring around every isolated report.
 
 /** How alike two differences from the background are, `d` km apart (1 + share at none). */
-export function alike(d) {
-  const near = Math.exp(-d / SPREAD.near);
-  if (d >= SPREAD.far) return near;
-  const t = 1 - d / SPREAD.far;
-  return near + SPREAD.share * t * t * t * t * (4 * d / SPREAD.far + 1);
+export function alike(d, { near: length, far, share } = SPREAD) {
+  const near = Math.exp(-d / length);
+  if (d >= far) return near;
+  const t = 1 - d / far;
+  return near + share * t * t * t * t * (4 * d / far + 1);
 }
 
 /** Cholesky factor (lower triangle, row-major) of the covariances of some sites. */
-function spreadFactor(sites) {
+function spreadFactor(sites, how) {
   const n = sites.length, L = new Float64Array(n * n);
   for (let i = 0; i < n; i++) {
     const row = i * n, s = sites[i];
     for (let j = 0; j <= i; j++) {
       const other = j * n;
-      let v = i === j ? 1 + SPREAD.share + SPREAD.noise / s.n : alike(distance(s.x - sites[j].x, s.y - sites[j].y));
+      let v = i === j ? 1 + how.share + how.noise / s.n : alike(distance(s.x - sites[j].x, s.y - sites[j].y), how);
       for (let k = 0; k < j; k++) v -= L[row + k] * L[other + k];
       L[row + j] = i === j ? Math.sqrt(Math.max(v, 1e-9)) : v / L[other + j];
     }
@@ -764,9 +830,9 @@ function spreadFactor(sites) {
   return L;
 }
 
-/** Weights w such that the correction at a place is the sum of w[i] * alike(distance to site i). */
-function spreadWeights(sites) {
-  const n = sites.length, L = spreadFactor(sites), w = Float64Array.from(sites, s => s.v);
+/** Solves L L' w = w in place for a factor of n sites. */
+function unfactor(L, w) {
+  const n = w.length;
   for (let i = 0; i < n; i++) {
     let v = w[i];
     for (let k = 0; k < i; k++) v -= L[i * n + k] * w[k];
@@ -777,6 +843,18 @@ function spreadWeights(sites) {
     for (let k = 0; k < i; k++) w[k] -= L[i * n + k] * v;
   }
   return w;
+}
+
+/**
+ * {w, level} such that the value at a place is level + the sum of w[i] * alike(distance to site i). The
+ * level is nothing, or with `average` the sites' own (ordinary kriging, solved once for the whole map).
+ */
+function spreadWeights(sites, how) {
+  const L = spreadFactor(sites, how), w = unfactor(L, Float64Array.from(sites, s => s.v));
+  if (!how.average) return { w, level: 0 };
+  const ones = unfactor(L, new Float64Array(sites.length).fill(1)), sum = list => list.reduce((a, v) => a + v, 0);
+  const level = sum(w) / sum(ones);
+  return { w: w.map((v, i) => v - level * ones[i]), level };
 }
 
 /** Reports sharing a grid cell as one site at their mean place, with their mean value and number. */
@@ -790,24 +868,125 @@ function sitesOf(stations, values, cell) {
   return [...cells.values()].map(c => ({ x: c.x / c.n, y: c.y / c.n, v: c.v / c.n, n: c.n }));
 }
 
-/** Returns (x, y) -> the correction of the background there, from the reports' differences from it. */
-function spreadOf(stations, values, cell) {
-  const sites = sitesOf(stations, values, cell);
-  const total = (list, w, x, y) => {
-    let sum = 0;
-    for (let i = 0; i < list.length; i++) sum += w[i] * alike(distance(list[i].x - x, list[i].y - y));
+/** ALONE with the noise these reports show: how much two reports side by side differ, half smoothed away. */
+function aloneFor(stations, values) {
+  const { nugget, sill, range } = fitVariogram(stations.map((s, i) => ({ x: s.x, y: s.y, v: values[i] })));
+  const [least, most] = ALONE.noise, noise = (KRIGE_NOISE * nugget * range) / (sill * ALONE.near);
+  return { ...ALONE, noise: Math.max(least, Math.min(most, noise)) };
+}
+
+/** Returns (x, y) -> the reports' values (or differences from a background) spread to that place. */
+function spreadOf(stations, values, cell, how = SPREAD) {
+  let sites = sitesOf(stations, values, cell);
+  const total = (list, { w, level }, x, y) => {
+    let sum = level;
+    for (let i = 0; i < list.length; i++) sum += w[i] * alike(distance(list[i].x - x, list[i].y - y), how);
     return sum;
   };
   if (sites.length <= SPREAD_ALL) {
-    const w = spreadWeights(sites);
-    return (x, y) => total(sites, w, x, y);
+    const solved = spreadWeights(sites, how);
+    return (x, y) => total(sites, solved, x, y);
   }
-  const find = neighbourFinder(sites);
+  if (how.average) {
+    // too many to take together: the broad pattern from averages of neighbours, then what is left over
+    for (let wide = 1.4 * cell; sites.length > SPREAD_ALL; wide *= 1.4) sites = sitesOf(stations, values, wide);
+    const solved = spreadWeights(sites, how), broad = (x, y) => total(sites, solved, x, y);
+    const rest = spreadOf(stations, stations.map((s, i) => values[i] - broad(s.x, s.y)), cell, { ...how, share: 0, average: false });
+    return (x, y) => broad(x, y) + rest(x, y);
+  }
+  const find = neighbourFinder(sites), end = how.share ? how.far : 10 * how.near;
   return (x, y) => {
     const near = find(x, y, SPREAD_NEAR);
-    if (near[0][0] >= SPREAD.far) return 0;
+    if (near[0][0] >= end) return 0;
     const list = near.map(([, i]) => sites[i]);
-    return total(list, spreadWeights(list), x, y);
+    return total(list, spreadWeights(list, how), x, y);
+  };
+}
+
+/**
+ * Returns (x, y) -> whether shading from reports alone extends there. The distance to the nearest report
+ * is averaged over the country around, so that the edge is one flowing line and not arcs of circles.
+ */
+function coverOf(stations, wide, tall) {
+  const { km, round, step } = COVER, pad = 2, find = neighbourFinder(stations);
+  const nx = Math.ceil(wide / step) + 1 + 2 * pad, ny = Math.ceil(tall / step) + 1 + 2 * pad;
+  let far = new Float32Array(nx * ny);
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) far[j * nx + i] = find((i - pad) * step, (j - pad) * step, 1)[0][0];
+  const reach = Math.round(round / step);
+  for (const [di, dj] of [[1, 0], [0, 1], [1, 0], [0, 1]]) {           // two passes of a running mean each way
+    const next = new Float32Array(nx * ny);
+    for (let j = 0; j < ny; j++) {
+      for (let i = 0; i < nx; i++) {
+        let sum = 0;
+        for (let k = -reach; k <= reach; k++) {
+          sum += far[Math.max(0, Math.min(ny - 1, j + k * dj)) * nx + Math.max(0, Math.min(nx - 1, i + k * di))];
+        }
+        next[j * nx + i] = sum / (2 * reach + 1);
+      }
+    }
+    far = next;
+  }
+  return (x, y) => between(far, nx, ny, x / step + pad, y / step + pad) <= km;
+}
+
+// Elevation as an external drift (kriging with external drift): amounts are taken to change with
+// elevation at a rate found, together with the kriging, from the reports around each place.
+// `window` reports within `reach` km are used at once, at least `least` of them spread over `relief` metres (standard deviation).
+const DRIFT = { window: 120, least: 20, relief: 30, step: 30, reach: 200 };
+
+/**
+ * Generalized least squares: {slope per 100 m, clear, z, top, low} for a set of reports, or null. A slope that is
+ * hardly larger than its error is mostly chance, so it is cut down: to a third at one error, two thirds at two.
+ */
+function driftAt(list, how) {
+  const n = list.length, z = list.reduce((a, s) => a + s.z, 0) / n;
+  if (n < DRIFT.least || Math.sqrt(list.reduce((a, s) => a + (s.z - z) ** 2, 0) / n) < DRIFT.relief) return null;
+  const L = spreadFactor(list.map(s => ({ x: s.x, y: s.y, n: 1 })), how);
+  const v = Float64Array.from(list, s => s.v), h = Float64Array.from(list, s => (s.z - z) / 100), one = new Float64Array(n).fill(1);
+  const Lh = unfactor(L, h.slice()), Lone = unfactor(L, one.slice()), dot = (a, b) => a.reduce((sum, x, i) => sum + x * b[i], 0);
+  const hh = dot(h, Lh), h1 = dot(one, Lh), ones = dot(one, Lone), hv = dot(v, Lh), v1 = dot(v, Lone);
+  const det = hh * ones - h1 * h1;
+  if (!(det > 1e-9)) return null;
+  const slope = (hv * ones - h1 * v1) / det, level = (hh * v1 - h1 * hv) / det;
+  const rest = v.map((x, i) => x - level - slope * h[i]), scale = dot(rest, unfactor(L, rest.slice())) / (n - 2);
+  const sure = (slope * slope * det) / (scale * ones || 1e-12);              // (slope / error) squared
+  return { slope: (slope * sure) / (sure + 2), clear: sure > 1.96 ** 2, z, top: Math.max(...list.map(s => s.z)), low: Math.min(...list.map(s => s.z)) };
+}
+
+/** A fit's effect at a height, held level above the highest and below the lowest report it was made from. */
+const driftEffect = (f, z) => (f.slope * (Math.max(f.low, Math.min(f.top, z)) - f.z)) / 100;
+
+/**
+ * The elevation effect for amounts: {lift(x, y, z), low, high (slopes, per 100 m), share (of the map's fits clearly
+ * not zero)}, or null when elevations differ too little or reports are too few.
+ */
+export function fitDrift(stations) {
+  if (stations.length < DRIFT.least) return null;
+  const how = aloneFor(stations, stations.map(s => s.v)), fits = [];
+  let west = Infinity, east = -Infinity, north = Infinity, south = -Infinity;
+  for (const s of stations) { west = Math.min(west, s.x); east = Math.max(east, s.x); north = Math.min(north, s.y); south = Math.max(south, s.y); }
+  const step = Math.max(DRIFT.step, (east - west) / 40, (south - north) / 40), x0 = west - step, y0 = north - step;
+  const nx = Math.ceil((east - x0) / step) + 2, ny = Math.ceil((south - y0) / step) + 2, find = neighbourFinder(stations, 40);
+  const slope = new Float32Array(nx * ny).fill(NaN), z = slope.slice(), top = slope.slice(), low = slope.slice();
+  for (let j = 0, k = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++, k++) {
+      const near = find(x0 + i * step, y0 + j * step, DRIFT.window).filter(([d]) => d <= DRIFT.reach);
+      const f = driftAt(near.map(([, at]) => stations[at]), how);
+      // where there is nothing to fit, no effect, and the fits around ease towards it
+      slope[k] = f?.slope ?? 0;
+      if (f) { z[k] = f.z; top[k] = f.top; low[k] = f.low; fits.push(f); }
+    }
+  }
+  if (!fits.length) return null;
+  const slopes = fits.map(f => f.slope);
+  return {
+    lift: (x, y, height) => {
+      const u = Math.max(0, Math.min(nx - 1, (x - x0) / step)), v = Math.max(0, Math.min(ny - 1, (y - y0) / step)), mean = between(z, nx, ny, u, v);
+      if (mean !== mean) return 0;
+      return driftEffect({ slope: between(slope, nx, ny, u, v), z: mean, top: between(top, nx, ny, u, v), low: between(low, nx, ny, u, v) }, height);
+    },
+    low: Math.min(...slopes), high: Math.max(...slopes),
+    share: fits.filter(f => f.clear).length / fits.length,
   };
 }
 
@@ -817,24 +996,28 @@ const ease = d => {
   return t * t * (3 - 2 * t);
 };
 
-/** The background everywhere it exists, plus the reports' correction of it. `detail` may be null. */
-function onBackground(stations, correct, detail, base, { wide, tall, fine, keep, background }, fits) {
-  // the correction is smooth, so every other cell is plenty
-  const step = 2, cols = Math.ceil(base.nx / step) + 1, lines = Math.ceil(base.ny / step) + 1;
-  const change = new Float32Array(cols * lines);
-  for (let j = 0; j < lines; j++) {
-    for (let i = 0; i < cols; i++) change[j * cols + i] = correct((i * step + 0.5) * base.cell, (j * step + 0.5) * base.cell);
-  }
-  let own = null;
-  if (detail) {
-    const find = neighbourFinder(stations);
-    own = new Float32Array(detail.length);
-    for (let j = 0, k = 0; j < base.ny; j++) {
-      for (let i = 0; i < base.nx; i++, k++) {
-        if (detail[k] === detail[k]) own[k] = detail[k] * ease(find((i + 0.5) * base.cell, (j + 0.5) * base.cell, 1)[0][0]);
-      }
+/** A smooth function of place, worked out for every other cell: returns (column, row) -> its value between. */
+function everyOther(at, { nx, ny, cell }) {
+  const cols = Math.ceil(nx / 2) + 1, lines = Math.ceil(ny / 2) + 1, node = new Float32Array(cols * lines);
+  for (let j = 0; j < lines; j++) for (let i = 0; i < cols; i++) node[j * cols + i] = at((2 * i + 0.5) * cell, (2 * j + 0.5) * cell);
+  return (u, v) => between(node, cols, lines, u / 2, v / 2);
+}
+
+/** A method's detail, easing out away from reports, and nothing beyond. */
+function eased(stations, detail, { nx, ny, cell }) {
+  const find = neighbourFinder(stations), own = new Float32Array(detail.length);
+  for (let j = 0, k = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++, k++) {
+      if (detail[k] === detail[k]) own[k] = detail[k] * ease(find((i + 0.5) * cell, (j + 0.5) * cell, 1)[0][0]);
     }
   }
+  return own;
+}
+
+/** The background everywhere it exists, plus the reports' correction of it. `detail` may be null. */
+function onBackground(stations, correct, detail, base, { wide, tall, fine, keep, background }, fits) {
+  const change = everyOther(correct, base);
+  const own = detail && eased(stations, detail, base);
   const size = Math.max(fine ? 0.4 : 0.8, wide / (fine ? 1440 : 720));
   const out = { cell: size, nx: Math.ceil(wide / size), ny: Math.ceil(tall / size) };
   const field = new Float32Array(out.nx * out.ny).fill(NaN), ratio = out.cell / base.cell;
@@ -843,7 +1026,7 @@ function onBackground(stations, correct, detail, base, { wide, tall, fine, keep,
       const first = background((i + 0.5) * out.cell, (j + 0.5) * out.cell);
       if (Number.isNaN(first)) continue;
       const u = (i + 0.5) * ratio - 0.5, v = (j + 0.5) * ratio - 0.5;
-      field[j * out.nx + i] = Math.max(0, first + between(change, cols, lines, u / step, v / step)
+      field[j * out.nx + i] = Math.max(0, first + change(u, v)
                                           + (own ? between(own, base.nx, base.ny, u, v) : 0));
     }
   }
@@ -892,18 +1075,21 @@ function barnesWithout(stations, targets, values, length, reach) {
 }
 
 /**
- * Each target's difference from the background, as the map would have it without that report: spread
- * from the reports nearest to it, then the method's own detail from what those have left over.
+ * Each target's value as the map would have it without that report: spread from the reports nearest to
+ * it, then the method's own detail from what those have left over.
  */
-function differenceWithout(stations, targets, { method, smooth }) {
+function spreadWithout(stations, targets, values, how, { method, smooth, drift = false }) {
   const find = neighbourFinder(stations);
   return targets.map(t => {
     const { x, y } = stations[t], near = find(x, y, SPREAD_NEAR, t);
-    const list = near.map(([, i]) => stations[i]), values = list.map(s => s.v - s.b);
-    const correct = spreadOf(list, values, 1e-3);
-    const estimate = correct(x, y);
+    const list = near.map(([, i]) => stations[i]), mine = near.map(([, i]) => values[i]);
+    // the elevation effect is refitted without the target
+    const around = drift ? find(x, y, DRIFT.window, t).filter(([d]) => d <= DRIFT.reach) : [];
+    const fit = driftAt(around.map(([, i]) => stations[i]), how), ground = fit ? driftEffect(fit, stations[t].z) : 0;
+    if (fit) list.forEach((s, i) => { mine[i] -= driftEffect(fit, s.z); });
+    const correct = spreadOf(list, mine, 1e-3, how), estimate = correct(x, y) + ground;
     if (method === "kriging") return estimate;
-    const all = [stations[t], ...list], left = [0, ...list.map((s, i) => values[i] - correct(s.x, s.y))];
+    const all = [stations[t], ...list], left = [0, ...list.map((s, i) => mine[i] - correct(s.x, s.y))];
     let detail;
     if (method === "natural") [detail] = naturalWithout(all, [0], left, 1.5);
     else {
@@ -923,9 +1109,13 @@ export function crossValidate(all, wanted, { method, smooth, terrain, background
                                               ridges = false }) {
   if (all.length < 10 || !wanted.length) return null;
   if (background) {
-    const found = differenceWithout(all, wanted, { method, smooth });
+    const found = spreadWithout(all, wanted, all.map(s => s.v - s.b), SPREAD, { method, smooth });
     const miss = wanted.reduce((sum, t, i) => sum + Math.abs(Math.max(0, all[t].b + found[i]) - all[t].v), 0);
     return { mae: miss / wanted.length, n: wanted.length };
+  }
+  if (!peaks && all.length <= ALONE_MOST) {
+    const values = all.map(s => s.v), found = spreadWithout(all, wanted, values, aloneFor(all, values), { method, smooth, drift: terrain });
+    return { mae: wanted.reduce((sum, t, i) => sum + Math.abs(Math.max(0, found[i]) - all[t].v), 0) / wanted.length, n: wanted.length };
   }
   const fits = terrain ? fitTerrain(all, ridges) : null;
   const lift = fits?.lift ?? null;

@@ -324,6 +324,35 @@ and not to MRMS-only or NSA maps. A few narrow bays stay unshaded where the stat
 them as land. Region searches now keep storm reports from the water, which carry a sea area code in
 place of a state.
 
+## Daily Station Totals
+
+Statements list CoCoRaHS and COOP reports as 24 hour amounts read about 7 AM, so a storm that lasts past 7 AM is split between two of
+them, and stations with no snow are left out. With **Daily station totals** on (the default for snowfall), the page also reads every
+CoCoRaHS and COOP observation of the area from the Iowa Environmental Mesonet and then:
+
+- **Adds up** each station's mornings over the storm dates, in place of the newest 24 hour amount alone. Only CoCoRaHS and COOP reports are changed.
+  Storm totals from spotters, the public and official sites stay as they are.
+- **Sets aside** (diamonds) a report that lacks a morning when stations nearby measured 0.1 in or more, if *Screen out partial reports* is on.
+- **Adds** the stations that were in no statement. Those with no snow shape the shading but get no dot.
+- **Leaves out unlikely totals:** more than twice the largest of the nearest stations plus 2 in, or none where all of them had 0.5 in or more.
+- **Matches NOHRSC** (when its period is Automatic) and the heading to the same mornings, from 7 AM the day before the first date.
+  Snow from before the storm that fell after that 7 AM is counted too.
+
+It makes one request per state, network and day, three at a time, at most 120. Larger searches go without, and say so. The last morning is not used until most
+stations have reported. The logic is in `js/daily.js`.
+
+Average miss in inches at stations with snow, each quarter of them predicted without its own reports (kriging, no terrain), before -> after:
+
+| Storm | With NOHRSC | Reports Alone |
+|---|---|---|
+| 21 December 2026 | 0.60 -> 0.46 | 0.65 -> 0.48 |
+| 16 December 2026 | 0.78 -> 0.73 | 1.03 -> 0.88 |
+| 3 March 2026 | 0.44 -> 0.43 | 0.50 -> 0.48 |
+| 14 December 2025 | 0.58 -> 0.47 | 0.64 -> 0.50 |
+| 8 February 2025 | 0.65 -> 0.63 | 0.69 -> 0.67 |
+| 7 January 2024 | 1.21 -> 1.14 | 1.34 -> 1.25 |
+| 14 March 2023 | 2.40 -> 2.24 | 2.83 -> 2.75 |
+
 ## Terrain Adjustment and Fine Detail on Combined Maps
 
 - For wind maps with several offices, **Terrain adjustment** fits each office's reports separately, as on that

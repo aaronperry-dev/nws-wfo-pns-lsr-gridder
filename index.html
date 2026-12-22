@@ -107,6 +107,7 @@
         <div class="set">
           <label title="The shading at each report shows the amount reported there"><input type="checkbox" id="keep" checked>Keep reported amounts</label>
           <label><input type="checkbox" id="complete" checked>Screen out partial reports</label>
+          <label id="dailyrow" title="Adds up 24 hour amounts over the storm and adds CoCoRaHS and COOP stations that are not in the statements, zeros included" hidden><input type="checkbox" id="daily" checked>Daily station totals</label>
           <label><span><span id="cutofflabel">Snow ended</span> <span class="hint">(optional)</span></span> <input type="datetime-local" id="cutoff"></label>
           <label>Method
             <select id="method">
@@ -153,6 +154,7 @@
         <p id="bgnote" class="hint" hidden></p>
         <p id="timenote" class="warn" hidden></p>
         <p id="fellnote" class="warn" hidden></p>
+        <p id="dailynote" class="hint" hidden></p>
         <label id="highestrow" class="check" hidden><input type="checkbox" id="highest"> Use each location’s highest total, not its newest</label>
         <p id="cutoffnote" class="hint"></p>
         <p id="finenote" class="hint" hidden></p>

@@ -317,3 +317,32 @@ test("snowfall's elevation effect is found region by region, and not beyond the 
   assert.equal(fitDrift(scatter(15, s => s.z)), null);
   assert.equal(fitDrift(sloped.map(s => ({ ...s, z: 100 }))), null);
 });
+
+test("terrain sharpens a snowfall background by local relief, within limits", () => {
+  // hills 200 m above and below their surroundings, on a background that has none of it
+  const relief = (x, y) => 200 * Math.sin(x / 6) * Math.sin(y / 6);
+  const stations = scatter(150, () => 0).map(s => {
+    const d = relief(s.x, s.y);
+    return { ...s, d, z: 300 + d, v: 6 + d / 100, b: 6 };
+  });
+  const area = { wide: 200, tall: 200, method: "kriging", smooth: "Standard", background: () => 6 };
+  const on = { ...area, terrain: true, elevation: (x, y) => 300 + relief(x, y), relief };
+  const at = (f, x, y) => f.grid[Math.floor(y / f.cell) * f.nx + Math.floor(x / f.cell)];
+  const missOf = f => {
+    let sum = 0, n = 0;
+    for (let x = 20; x < 180; x += 3) for (let y = 20; y < 180; y += 3) { sum += Math.abs(at(f, x, y) - 6 - relief(x, y) / 100); n++; }
+    return sum / n;
+  };
+  const plain = buildField(stations, area), sharp = buildField(stations, on);
+  assert.equal(plain.applied, false);
+  assert.ok(sharp.applied && sharp.drift.low > 0.8, JSON.stringify(sharp.drift));
+  assert.ok(missOf(sharp) < 0.7 * missOf(plain), `${missOf(sharp)} against ${missOf(plain)}`);
+  const all = stations.map((_, i) => i), score = terrain => crossValidate(stations, all, { method: "kriging", terrain, background: true }).mae;
+  assert.ok(score(true) < 0.7 * score(false));
+  // no snow is made where the background and the reports have none
+  const bare = stations.map(s => (s.x > 100 ? { ...s, v: 0, b: 0 } : s));
+  const edge = buildField(bare, { ...on, background: x => (x > 100 ? 0 : 6) });
+  for (let y = 5; y < 200; y += 5) assert.ok(at(edge, 195, y) < 0.05, `${at(edge, 195, y)} at ${y}`);
+  // without the relief of the country (a rainfall background) nothing changes
+  assert.deepEqual(buildField(stations, { ...on, relief: null }).grid, plain.grid);
+});

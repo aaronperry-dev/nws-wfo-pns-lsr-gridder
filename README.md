@@ -210,7 +210,13 @@ disc with a rim around each report.
   0.1 in or more over at least a tenth of the area. Search again to pick up new reports.
 - **How fresh it is.** The site copies NOHRSC's files every 6 hours, so the newest analysis can be
   several hours old. When reports are later than that, the page says so.
-- Terrain adjustment is off while the background is on. The 48 contiguous states only.
+- **Terrain adjustment** (on by default) sharpens NOHRSC before the reports correct it. NOHRSC already has the broad effect of terrain, so only
+  local relief is added: how far a place stands above or below the country within 8 km (a square 16 km across), at three quarters of the rate the reports'
+  amounts change with elevation. It never adds or removes more than half of NOHRSC's own amount, so no snow appears where NOHRSC has none. It needs
+  at least 20 reports. Tested on 19 storms (January 2023 to December 2026): the average miss was 0.3% lower near other reports, 0.1% lower
+  with none within 40 km and 0.8% lower on hills and in valleys, all within chance. It adds detail, not proven accuracy. Adding the full
+  elevation effect to the differences instead made hills and valleys 0.7% worse.
+- The 48 contiguous states only.
 
 Tested on three storms (25 January, 22 February and 16 December 2026; New York and New England), mapping from a
 few reports picked at random and comparing with the later half of the rest, 8 times each. Average miss at places
@@ -410,7 +416,7 @@ place of a state.
   7 December 2026 (118 locations), kriging's shading matched the color of 28% of stations with Keep reported amounts off, natural
   neighbor's 94%. The price is a larger Average miss at left-out stations, 7.1 against 6.1 mph. Barnes for wind is held within the
   range of the reports within 30 km (or the nearest 4).
-- **Terrain adjustment** is on by default for snowfall when the NOHRSC background is off, and off by default for everything else.
+- **Terrain adjustment** is on by default for snowfall, and off by default for everything else. With the NOHRSC background it works differently: see that section.
   - *Snowfall, rain and snow depth* use kriging with external drift: amounts change with elevation at a rate fitted, together with the kriging,
     from the 120 nearest reports within 200 km of each place (at least 20, differing enough in elevation). An uncertain rate is cut down, and nothing
     is extrapolated above the highest or below the lowest report nearby. The effect is averaged over about 2 km. It was only tested on snowfall.

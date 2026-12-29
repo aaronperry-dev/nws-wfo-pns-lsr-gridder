@@ -130,7 +130,7 @@ function reliefOf(f, points, terrain) {
 
 /**
  * Kilometre positions, values and elevations of the points that go into the analysis, and with
- * `ridges` or a background how far each stands above the country around it.
+ * `ridges` (gusts) or a background how far each stands above the country around it.
  */
 export function stationsFor(office, points, extent, used, terrain, background, ridges) {
   const f = frame(office, points, extent, longitude(office));
@@ -470,7 +470,7 @@ export function drawMap(canvas, options) {
     background: background || null,
     backgroundKey: options.background ? `${options.background.key} ${f.box}` : "",
   }) : null);
-  const { grid = null, sd = null, nx = 0, ny = 0, cell = 1, trend = null, offices = null, drift = null, applied = false, kept = 0 } = field || {};
+  const { grid = null, sd = null, nx = 0, ny = 0, cell = 1, trend = null, offices = null, high = null, drift = null, applied = false, kept = 0 } = field || {};
   const shaded = Boolean(grid && options.shading);
   // which reports fall in each pixel, for pointing at the map
   const cells = new Map();
@@ -682,7 +682,7 @@ export function drawMap(canvas, options) {
   ctx.fillText(options.sourceLine, W - 12, top + 46);
   ctx.textAlign = "left";
 
-  return { f, window: window_, ratio, dots, grid, sd, nx, ny, cell, cells, kept, trend, offices, drift, applied,
+  return { f, window: window_, ratio, dots, grid, sd, nx, ny, cell, cells, kept, trend, offices, high, drift, applied,
            total, width: W, head: HEAD, ramp, townNames: extra };
 }
 

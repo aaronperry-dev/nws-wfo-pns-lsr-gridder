@@ -2,7 +2,7 @@ import { fetchLsr, fetchPeaks, fetchPns, productUrl } from "./archive.js";
 import { toReports as airportReports } from "./airports.js";
 import { NOT_CONTIGUOUS, areaWindow, countyLines, inArea, maxDays, mergeBase, needsOfficeFiles, officesArea, regionArea } from "./areas.js";
 import { RAMPS, shade } from "./grid.js";
-import { crossValidate } from "./analysis.js";
+import { HIGH, crossValidate } from "./analysis.js";
 import { drawMap, spotAt, valueIn, mapBox, probe, stationsFor } from "./map.js";
 import { HOUR, LATENCY, SOURCE as MRMS_NAME, accumulate, blockKm, domainOf, locator, matchPeriod, period as mrmsPeriod, reportsEnd, sampler as mrmsSampler, shareAt, toReports } from "./mrms.js";
 import { SOURCE as NSA_NAME, backgroundPeriod, cellsIn, endTimes, sampler as nsaSampler, smoothSampler, stampOf, statedPeriod, sumOf, timeOf, total as nsaTotal } from "./nsa.js";
@@ -1270,8 +1270,8 @@ function terrainFor() {
   return null;
 }
 
-/** Ridge tops are fitted for wind gusts only. */
-const wantsRidges = () => element === "gust" && $("ridges").checked;
+/** Gusts are raised by how far a place stands above the country around it; other wind goes by elevation. */
+const wantsRidges = () => element === "gust";
 
 function renderMap() {
   if (data.nsa) return renderNsaMap();
@@ -1285,8 +1285,6 @@ function renderMap() {
   renderBackground(background);
   const ground = $("terrain").disabled ? null : terrainFor();
   const method = methodUsed();
-  $("ridgesrow").hidden = element !== "gust";
-  $("ridges").disabled = !$("terrain").checked || $("terrain").disabled;
   const ridges = Boolean(ground) && wantsRidges();
   view = drawMap($("map"), {
     office, base, points: rows, excluded: leftOut(), ramp,
@@ -1307,7 +1305,7 @@ function renderMap() {
   zoom = zoomOf(view.f, view.window);
   controls.drawn();
   renderFine();
-  renderTrend(ground, ridges);
+  renderTrend(ground);
   renderSummit(ground);
 }
 
@@ -1330,7 +1328,7 @@ function renderFine() {
     + (view.f.wide > 500 ? " On a map this wide, zoom in to see the difference." : "");
 }
 
-function renderTrend(ground, ridges) {
+function renderTrend(ground) {
   const line = $("trend"), trend = view?.trend;
   line.hidden = !$("terrain").checked || $("terrain").disabled;
   line.className = "hint";
@@ -1349,8 +1347,16 @@ function renderTrend(ground, ridges) {
       + ` Nothing is extrapolated above the highest report nearby. Grid spacing ${view.cell.toFixed(1)} km.`;
     return;
   }
+  if (view?.high) {
+    const { rate, seen, margin, sites } = view.high;
+    line.textContent = `Terrain: gusts are raised ${rate.toFixed(1)} mph for each 100 m a place stands above the country within ${HIGH.km} km, over the whole map, up to ${HIGH.most} m. `
+      + (seen === null ? `That is the usual rate, as these reports cannot show one. `
+        : `These reports alone give ${seen >= 0 ? "+" : "−"}${Math.abs(seen).toFixed(1)} ± ${margin.toFixed(1)} (${sites} of them stand 40 m or more above theirs), averaged with the usual ${HIGH.rate} ± ${(1.96 * HIGH.spread).toFixed(0)} from past storms. `)
+      + `Grid spacing ${view.cell.toFixed(1)} km.`;
+    return;
+  }
   if (view?.offices) {
-    line.textContent = officeTrends(view.offices, view.cell, ridges);
+    line.textContent = officeTrends(view.offices, view.cell);
     if (!view.applied) line.className = "warn";
     return;
   }
@@ -1361,9 +1367,6 @@ function renderTrend(ground, ridges) {
   const signed = `${trend.slope >= 0 ? "+" : "−"}${Math.abs(trend.slope).toFixed(2)}`;
   line.textContent = `Fitted: ${signed} ${unitOf()} per 100 m of elevation (± ${trend.margin.toFixed(2)}). `
     + (trend.reliable ? "" : "That cannot be told apart from zero for this storm, so it is not applied. ")
-    + (!ridges ? "" : trend.ridgeReliable
-      ? `Ridge tops: +${trend.ridge.toFixed(2)} ${unitOf()} per 100 m a spot stands above the country within 8 km (± ${trend.ridgeMargin.toFixed(2)}). `
-      : "Ridge tops: these reports do not clearly show them higher, so nothing is added. ")
     + (view.applied
       ? `Nothing is extrapolated above the highest report (${Math.round(trend.maxZ)} m). Grid spacing ${view.cell.toFixed(1)} km.`
       : "");
@@ -1371,10 +1374,10 @@ function renderTrend(ground, ridges) {
 }
 
 /** What was fitted, office by office, when the map has reports from several. */
-function officeTrends(offices, cell, ridges) {
+function officeTrends(offices, cell) {
   const signed = v => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}`;
   const used = offices.filter(o => o.applied), zero = offices.filter(o => o.fitted && !o.applied);
-  const thin = offices.filter(o => !o.fitted), crested = offices.filter(o => o.ridge !== null);
+  const thin = offices.filter(o => !o.fitted);
   const named = list => (list.length > 8 ? `${list.length} offices` : list.map(o => o.id).join(", "));
   const slopes = used.length > 8
     ? `${used.length} offices (${signed(Math.min(...used.map(o => o.slope)))} to ${signed(Math.max(...used.map(o => o.slope)))})`
@@ -1383,10 +1386,7 @@ function officeTrends(offices, cell, ridges) {
     + (used.length ? `Applied: ${slopes}. ` : "Applied nowhere. ")
     + (zero.length ? `Not told apart from zero: ${named(zero)}. ` : "")
     + (thin.length ? `Too few or too level to fit (it takes 20 reports): ${thin.length > 8 ? named(thin) : thin.map(o => `${o.id} with ${o.n}`).join(", ")}. ` : "")
-    + (!ridges ? "" : crested.length
-      ? `Ridge tops raised, per 100 m a spot stands above the country within 8 km: ${crested.length > 8 ? named(crested) : crested.map(o => `${o.id} ${signed(o.ridge)}`).join(", ")}. `
-      : "Ridge tops: no office’s reports clearly show them higher, so nothing is added. ")
-    + (used.length || crested.length ? `Nothing is extrapolated above an office's highest report. Grid spacing ${cell.toFixed(1)} km.` : "");
+    + (used.length ? `Nothing is extrapolated above an office's highest report. Grid spacing ${cell.toFixed(1)} km.` : "");
 }
 
 /** Predict each late report from the others, under the current settings. */
@@ -1695,7 +1695,7 @@ async function start() {
     show: next => { zoom = next; renderMap(); },
     zoomIn: $("zoomin"), zoomOut: $("zoomout"), reset: $("zoomreset"),
   });
-  for (const id of ["daily", "extent", "smooth", "shading", "clip", "keep", "complete", "method", "terrain", "fine", "background", "bghours", "bgend", "snowbg", "snowhours", "snowend", "highest", "offshore", "ridges"]) {
+  for (const id of ["daily", "extent", "smooth", "shading", "clip", "keep", "complete", "method", "terrain", "fine", "background", "bghours", "bgend", "snowbg", "snowhours", "snowend", "highest", "offshore"]) {
     $(id).onchange = render;
   }
   $("terrain").onchange = () => { terrainChoice.set(`${element}`, $("terrain").checked); render(); };

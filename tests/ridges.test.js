@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { RIDGE, buildField, crossValidate, fitTerrain, fitTrend, surroundings } from "../js/analysis.js";
+import { HIGH, buildField, crossValidate, fitHighGround, surroundings } from "../js/analysis.js";
 
 // ridges run north to south every 40 km, 200 m above the flats between, on country that also has
 // broad high plateaus, so that being high and standing above the surroundings are different things
@@ -20,35 +20,35 @@ test("the surroundings of a place are the mean of the square around it", () => {
   assert.equal(flat(0, 50), 250);                          // clipped at an edge, not diluted
   const slope = surroundings(x => x * 10, [0, 0, 100, 40]);
   assert.ok(Math.abs(slope(50, 20) - 500) < 1e-9);
-  assert.ok(above(40, 125) > RIDGE.high && above(20, 125) === 0);
+  assert.ok(above(40, 125) > 40 && above(20, 125) === 0);
 });
 
-test("ridge tops are raised only where the reports clearly show it", () => {
-  const windy = storm(5), fit = fitTrend(windy, true);
-  assert.ok(fit.ridgeReliable);
-  const terrain = fitTerrain(windy, true);
-  assert.ok(terrain.lift(40, 100, 300, 150) - terrain.lift(40, 100, 300, 0) > 1);
-  // never beyond the highest ridge report
-  assert.equal(terrain.lift(40, 100, 300, 5000), terrain.lift(40, 100, 300, fit.maxR));
-  for (const boost of [0, -5]) {
-    const calm = storm(boost);
-    const with_ = fitTerrain(calm, true), without = fitTerrain(calm);
-    assert.equal(with_.parts[0].fit?.ridgeReliable, undefined);
-    assert.equal(Boolean(with_.lift), Boolean(without.lift));
-    if (with_.lift) assert.equal(with_.lift(40, 100, 300, 150), without.lift(40, 100, 300, 150));
-  }
+test("gusts on high ground follow the reports, tempered by the usual rate", () => {
+  const strong = fitHighGround(storm(8)), none = fitHighGround(storm(0));
+  assert.ok(Math.abs(strong.seen - 8) < 0.5 && strong.rate > 6, String(strong.rate));
+  assert.ok(Math.abs(none.seen) < 0.5 && none.rate < 1, String(none.rate));
+  assert.equal(fitHighGround(storm(-5)).rate, 0);                       // never lowers high ground
+  assert.equal(strong.lift(0, 0, 0, 0), 0);
+  assert.equal(strong.lift(0, 0, 900, 5000), strong.lift(0, 0, 900, HIGH.most));
+  assert.ok(Math.abs(strong.without(3) - strong.rate) < 0.2);
 });
 
-test("each office decides for itself, and one without the effect is fitted as before", () => {
-  const stations = [...storm(5), ...storm(0, "BOX", 600)];
-  const terrain = fitTerrain(stations, true);
-  const [box, gyx] = terrain.offices;
-  assert.equal(box.ridge, null);
-  assert.ok(gyx.ridge > 3);
-  assert.equal(box.slope, fitTerrain(stations).offices[0].slope);
-  const near = x => terrain.lift(x, 100, 300, 150) - terrain.lift(x, 100, 300, 0);
-  assert.ok(near(100) > 4);
-  assert.ok(Math.abs(near(700)) < 1e-9);                   // far from the office that showed it
+test("an office with few or level reports still gets the effect", () => {
+  const few = storm(5, "ALY", 600).slice(0, 7);
+  const level = Array.from({ length: 40 }, (_, i) => ({ x: i * 5, y: (i * 37) % 200, z: 10, r: 0, g: "BOX", v: 50 + (i % 7) }));
+  assert.equal(fitHighGround(level).rate, HIGH.rate);                   // nothing seen: the usual rate
+  assert.equal(fitHighGround([few[0]]).rate, HIGH.rate);
+  const together = fitHighGround([...storm(5), ...few, ...level]);
+  assert.ok(together.lift(700, 100, 0, 200) > 5);                       // the same everywhere on the map
+  // a much windier office on flat ground is not taken for an effect of height
+  const windy = level.map(s => ({ ...s, v: s.v + 40 }));
+  assert.ok(Math.abs(fitHighGround([...storm(5), ...windy]).seen - 5) < 0.5);
+});
+
+test("one changed report barely moves the effect", () => {
+  const stations = storm(3).map((s, i) => ({ ...s, v: s.v + ((i * 53) % 29) - 14 })), before = fitHighGround(stations).rate;
+  stations[0] = { ...stations[0], v: stations[0].v + 5 };
+  assert.ok(Math.abs(fitHighGround(stations).rate - before) < 0.2);
 });
 
 test("a map and its score both use the ridge effect", () => {

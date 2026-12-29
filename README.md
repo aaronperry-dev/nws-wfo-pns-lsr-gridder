@@ -46,7 +46,7 @@ Examples: `?office=GYX&start=2026-02-22&end=2026-02-23&source=both`,
 - Alaska, Hawaii, Guam and Puerto Rico offices can only be searched one at a time.
 - Across time zones, the window starts at midnight in the easternmost zone and ends in the
   westernmost; times are shown in the easternmost.
-- Terrain adjustment fits one elevation effect per office. A fit can come out negative where
+- Terrain adjustment fits one elevation effect per office for sustained wind. A fit can come out negative where
   the coast, not the ground height, set the pattern, so compare the map with it off.
 - Large searches start with value labels off.
 
@@ -293,8 +293,8 @@ CSV and PNG). Both use the colors and whole-mph steps of the NWS Portland/Gray w
 - **Reading the map.** Reports are mostly of strong wind, which is what gets written up, so the
   shading between them is an estimate and the quiet places are not necessarily calm. Gusts at
   exposed summits and the coast are point values and can spread a long way into places with no station: check
-  **Average miss**, and try Terrain adjustment, which for wind is mph per 100 m and is applied
-  only where it can be told apart from zero.
+  **Average miss**, and try Terrain adjustment, which raises gusts on high ground
+  (see Terrain Adjustment and Fine Detail on Combined Maps).
 
 ## How the Map Avoids Clutter
 
@@ -355,22 +355,31 @@ Average miss in inches at stations with snow, each quarter of them predicted wit
 
 ## Terrain Adjustment and Fine Detail on Combined Maps
 
-- For wind maps with several offices, **Terrain adjustment** fits each office's reports separately, as on that
+- For sustained wind maps with several offices, **Terrain adjustment** fits each office's reports separately, as on that
   office's own map, and blends the effects where offices meet (weighted by how near each
   office's reports are, over about 30 km). A single slope across hundreds of kilometres mixed
   coasts with mountains and was usually not told apart from zero, so nothing was applied.
 - An office gets no effect when its reports are too few, too level, or give a slope that cannot
   be told apart from zero. The line under **Analysis** says which.
-- **Ridge tops** (wind gust maps, with Terrain adjustment; off by default). Each office also fits how
-  much higher gusts run per 100 m a spot stands above the average elevation within 8 km (a square
-  16 km across). It is applied only where that is clearly above zero, from at least 5 reports standing
-  40 m or more above theirs; other offices are fitted as before. Where it applies, it can take over from
-  the elevation slope: height and ridge position overlap, and an office's slope may then no longer be
-  told apart from zero, so broad high country and mountain valleys change too.
-  It is off because it has not been shown to help. On the one storm tested (7–8 December 2026), the
-  six-office map's average miss stayed at 6.4 mph, with ridge-top sites a little better (7.6 to 7.4)
-  and sites above 500 m a little worse (8.4 to 8.5). With the New England states alone it was worse:
-  ridge tops 8.3 to 8.6, above 500 m 8.1 to 8.9. Try it again on other wind storms.
+- **Wind gusts work differently.** Office-by-office fits proved fragile for gusts: on 28-29 December 2026 GYX's went from
+  not applied to applied within an hour, on a few changed reports (3.15 ± 3.01 mph per 100 m), BOX and ALY had none, and
+  BTV's came out negative, because many of its high stations sit in sheltered valleys. So gusts instead rise with how far a
+  place stands above the average elevation within 8 km (a square 16 km across), at one rate for the whole map, up to 300 m.
+  Lower ground is not reduced. The rate averages the usual one, 3 ± 2 mph per 100 m, with what the storm's own reports
+  show, by how certain each is. It is therefore on in every office. The line under **Analysis** gives the numbers.
+  The usual rate comes from the seven storms below, all in New England and New York, so it is least tested elsewhere.
+  Few reports stand on real ridges: treat the crests as an estimate.
+
+  Average miss in mph, each report predicted from the others (natural neighbor, GYX, ALY, BOX, BTV, CAR and OKX together):
+
+  | Reports | No Terrain | Office by Office (Before) | High Ground (Now) |
+  |---|---|---|---|
+  | All 3,607 | 8.36 | 8.36 | 8.31 |
+  | 487 at 300 m or higher | 8.89 | 8.87 | 8.64 |
+  | 97 standing 100 m or more above theirs | 10.67 | 10.38 | 9.71 |
+
+  Storms of 18 December 2023, 10 January 2024, 4 April 2024, 16-17 February 2025, and 22-23 February, 7-8 December and
+  28-29 December 2026. The usual rate was chosen on these same storms, so expect a little less on others.
 - On six multi-office storm cases, the per-office fits moved the average miss by only about 0.02 in at
   most, up or down, compared with no terrain adjustment. Treat it as shaping the map's detail in hilly
   country, not as a proven gain in accuracy.
@@ -522,7 +531,7 @@ Average miss in inches at stations with snow, each quarter of them predicted wit
   7 December 2026 (118 locations), kriging's shading matched the color of 28% of stations with Keep reported amounts off, natural
   neighbor's 94%. The price is a larger Average miss at left-out stations, 7.1 against 6.1 mph. Barnes for wind is held within the
   range of the reports within 30 km (or the nearest 4).
-- **Terrain adjustment** (off by default) fits inches (mph for wind) per 100 m of elevation, together with a
+- **Terrain adjustment** (off by default) fits inches (mph for sustained wind; gusts have their own method) per 100 m of elevation, together with a
   broad horizontal trend, separately for each office on the map. It is applied only where that
   figure can be told apart from zero, and never extrapolates above the highest report.
 - **Fine detail** halves the width of the grid's pixels, to about 0.4 km for most offices
